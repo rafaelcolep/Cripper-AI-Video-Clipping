@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 0.8
+- Seleção inteligente experimental no fluxo web/audio via Qwen3 4B Instruct, lotes pequenos, notas e justificativas estruturadas, categorias, cache e limiar mínimo.
+- Falhas da IA são explícitas; não há fallback silencioso neste modo. Seleção rápida preservada.
+- 14 testes Python passaram, incluindo respostas simuladas do Ollama; validação com o modelo real e compilação frontend pendentes no Windows.
+
 ## 0.7
 - Interface React/TypeScript local, formulário de geração, acompanhamento de transcrição e biblioteca de clipes.
 - Compilação e geração via navegador validadas no Windows.

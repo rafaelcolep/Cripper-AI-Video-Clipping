@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent
-APP_VERSION = '0.6.0'
+APP_VERSION = '0.8.0'
 app = FastAPI(title='Cripper API', version=APP_VERSION)
 lock = threading.Lock()
 jobs = {}
@@ -46,6 +46,8 @@ class ClipRequest(BaseModel):
     framing: Literal['crop', 'fit', 'track'] = 'crop'
     captions: Literal['viral', 'clean'] = 'viral'
     encoder: Literal['auto', 'cpu'] = 'auto'
+    selection: Literal['quick', 'smart'] = 'quick'
+    category: Literal['auto','humor','stories','opinions','curiosity','education','emotion'] = 'auto'
     authorized: bool = False
 
 
@@ -67,7 +69,8 @@ def command(data):
             '--mode', 'audio', '--quality', str(quality), '--resolution', str(quality),
             '--threads', str(threads), '--model', model, '--fps', '30',
             '--clips', str(data.clips), '--seconds', str(data.seconds),
-            '--framing', data.framing, '--captions', data.captions, '--encoder', data.encoder]
+            '--framing', data.framing, '--captions', data.captions, '--encoder', data.encoder,
+            '--selection', data.selection, '--category', data.category]
 
 
 def run_job(job_id, data):

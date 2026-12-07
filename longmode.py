@@ -101,7 +101,11 @@ def main():
     p.add_argument('--captions',choices=['clean','viral'],default='viral')
     p.add_argument('--encoder',choices=['cpu','auto','gpu'],default='auto')
     p.add_argument('--rank-model',default=None)
+    p.add_argument('--selection', choices=['quick','smart'], default='quick')
+    p.add_argument('--category', choices=['auto','humor','stories','opinions','curiosity','education','emotion'], default='auto')
     a=p.parse_args()
+    if a.selection == "smart" and a.mode != "audio":
+        p.error("Seleção inteligente v0.8 disponível no modo audio.")
     info=json.loads(ytdlp('--no-playlist','--dump-single-json','--skip-download','--',a.url,capture=True).stdout)
     duration=info.get('duration')
     if info.get('_type') in ('playlist','multi_video') or info.get('is_live') or info.get('live_status') in ('is_live','is_upcoming','post_live') or not isinstance(duration,(int,float)) or not math.isfinite(duration) or duration<=0:
@@ -148,7 +152,13 @@ def main():
             save_json(cache, {'signature':signature,'segments':segments,'language':language})
             checkpoint.unlink(missing_ok=True)
             audio.unlink()
-        clips=candidates(segments,a.clips,a.seconds,61 if a.seconds==65 else 5,a.rank_model)
+        minimum = 61 if a.seconds==65 else 5
+        if a.selection == 'smart':
+            from semantic import select
+            shortlist = candidates(segments, 24, a.seconds, max(minimum, int(a.seconds*.7)))
+            clips = select(shortlist, a.clips, a.category, dest/'semantic_cache')
+        else:
+            clips=candidates(segments,a.clips,a.seconds,minimum,a.rank_model)
         if not clips:
             print('Nenhum trecho de fala adequado. Transcricao preservada.'); return
         print('Trechos sugeridos:')

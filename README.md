@@ -1,6 +1,6 @@
-# Cripper Studio — v0.7.1
+# Cripper Studio — v0.8
 
-Aplicação web local em React/TypeScript com API FastAPI e motor Python. Para iniciar a interface atual, consulte [WEB_README.md](WEB_README.md). A seleção semântica avançada da v0.8 ainda está em desenvolvimento.
+Aplicação web local em React/TypeScript com API FastAPI e motor Python. Para iniciar a interface atual, consulte [WEB_README.md](WEB_README.md). A v0.8 inclui seleção inteligente experimental via Ollama local; consulte [AI_README.md](AI_README.md).
 
 ## Motor v0.5 — documentação de referência
 
