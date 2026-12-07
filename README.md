@@ -1,13 +1,17 @@
-# Cripper v0.5 — protótipo local
+# Cripper Studio — v0.7.1
+
+Aplicação web local em React/TypeScript com API FastAPI e motor Python. Para iniciar a interface atual, consulte [WEB_README.md](WEB_README.md). A seleção semântica avançada da v0.8 ainda está em desenvolvimento.
+
+## Motor v0.5 — documentação de referência
 
 Aplicação Python para gerar cortes verticais legendados sob demanda, com fontes próprias ou autorizadas. Não há monitoramento automático, publicação nem promessa de monetização. Use downloads permitidos pela fonte; autorização autoral não garante elegibilidade nas redes.
 
 ## Atualizar uma instalação existente (Windows)
 
-Feche os menus, extraia este ZIP sobre a pasta Cripper e substitua os scripts e documentação. Não apague `.venv`, `input`, `output` ou `criadores.json`. A assinatura do cache de áudio/transcrição da v0.4.1 permanece igual. A atualização inclui as versões de Faster Whisper/PyAV já corrigidas no Windows; não reinstale se estiverem funcionando.
+Feche os menus, extraia a atualização sobre a pasta existente e substitua os scripts e documentação. Não apague `.venv`, `input`, `output` ou `criadores.json`. A assinatura do cache de áudio/transcrição da v0.4.1 permanece igual. A atualização inclui as versões de Faster Whisper/PyAV já corrigidas no Windows; não reinstale se estiverem funcionando.
 
 ```powershell
-# Execute na raiz do projeto
+# Execute na raiz da instalação existente.
 .\.venv\Scripts\python.exe -X faulthandler -u menu.py
 ```
 

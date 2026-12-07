@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 0.7
+- Interface React/TypeScript local, formulário de geração, acompanhamento de transcrição e biblioteca de clipes.
+- Compilação e geração via navegador validadas no Windows.
+
+## 0.6
+- API REST local com FastAPI, uma tarefa por vez, histórico em memória e logs.
+
 ## 0.5
 - Preset viral amarelo por palavra e branco opcional, recorte central padrão, margem de legenda maior.
 - Rastreamento experimental de rosto dominante opcional, com fallback.
