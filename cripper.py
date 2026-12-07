@@ -1,0 +1,134 @@
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+HOOKS = re.compile(r'\b(nunca|sempre|porque|por que|como|segredo|verdade|erro|melhor|pior|imagina|sabia|incr[ií]vel|why|how|never|secret|mistake|best|worst)\b', re.I)
+
+
+def candidates(segments, count, target):
+    options = []
+    for i, first in enumerate(segments):
+        start = first['start']
+        group = []
+        for s in segments[i:]:
+            if s['end'] - start > target + 12 and group:
+                break
+            group.append(s)
+            duration = s['end'] - start
+            if duration >= target:
+                break
+        if not group:
+            continue
+        end = group[-1]['end']
+        duration = end - start
+        if duration < min(12, target * .5) or duration > target + 15:
+            continue
+        text = ' '.join(s['text'] for s in group)
+        score = min(4, len(text.split()) / duration) + min(4, len(HOOKS.findall(text))) * .65
+        score += .6 if '?' in text[:150] else 0
+        score -= abs(duration - target) / target
+        options.append({'start':start,'end':end,'text':text,'score':round(score,3)})
+    selected = []
+    for opt in sorted(options, key=lambda x: x['score'], reverse=True):
+        if all(min(opt['end'], s['end']) <= max(opt['start'], s['start']) for s in selected):
+            selected.append(opt)
+            if len(selected) == count:
+                break
+    return selected
+
+
+def timestamp(seconds):
+    cs = max(0, round(seconds * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f'{h}:{m:02}:{s:02}.{cs:02}'
+
+
+def write_subtitles(path, segments, start, end):
+    header = '''[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 2
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,66,&H00FFFFFF,&H0000FFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,80,80,330,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+'''
+    lines = [header]
+    for seg in segments:
+        words = [w for w in seg['words'] if w['end'] > start and w['start'] < end]
+        for i in range(0, len(words), 4):
+            group = words[i:i+4]
+            a, b = max(start,group[0]['start']), min(end,group[-1]['end'])
+            if b <= a:
+                continue
+            text = ' '.join(w['word'].strip() for w in group)
+            text = text.replace('\\',' ').replace('{','(').replace('}',')').replace('\n',' ')
+            lines.append(f'Dialogue: 0,{timestamp(a-start)},{timestamp(b-start)},Default,,0,0,0,,{text}\n')
+    path.write_text(''.join(lines), encoding='utf-8')
+
+
+def render(video, output, segments, clip, framing):
+    start, end = clip['start'], clip['end']
+    with tempfile.TemporaryDirectory() as d:
+        write_subtitles(Path(d)/'captions.ass',segments,start,end)
+        if framing == 'crop':
+            vf = 'scale=1080:1920:force_original_aspect_ratio=increase:force_divisible_by=2,crop=1080:1920,setsar=1'
+        else:
+            vf = 'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1'
+        vf += ',ass=captions.ass'
+        subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:v:0','-map','0:a:0?','-vf',vf,'-c:v','libx264','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(output.resolve())],cwd=d,check=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description='Gera clipes verticais legendados de um video local.')
+    p.add_argument('video', nargs='?', type=Path)
+    p.add_argument('--clips', type=int, default=3)
+    p.add_argument('--seconds', type=int, default=35)
+    p.add_argument('--model', default='base')
+    p.add_argument('--language', default=None, help='pt, en ou omitir para detectar')
+    p.add_argument('--framing', choices=['fit','crop'], default='fit')
+    args = p.parse_args()
+    if not 1 <= args.clips <= 30 or not 15 <= args.seconds <= 60:
+        p.error('Use 1-30 clipes e 15-60 segundos.')
+    if not shutil.which('ffmpeg'):
+        p.error('FFmpeg nao encontrado. Instale e reabra o terminal.')
+    video = args.video
+    if video is None:
+        videos = [x for x in (ROOT/'input').iterdir() if x.suffix.lower() in {'.mp4','.mkv','.mov','.webm','.avi'}]
+        if len(videos) != 1:
+            p.error('Coloque exatamente um video na pasta input ou informe o caminho do video.')
+        video = videos[0]
+    if not video.is_file():
+        p.error('Arquivo de video nao encontrado.')
+    from faster_whisper import WhisperModel
+    print('Carregando modelo e transcrevendo...')
+    model = WhisperModel(args.model,device='cpu',compute_type='int8')
+    result, info = model.transcribe(str(video),language=args.language,word_timestamps=True,vad_filter=True)
+    segments = [{'start':s.start,'end':s.end,'text':s.text.strip(),'words':[{'start':w.start,'end':w.end,'word':w.word} for w in (s.words or [])]} for s in result]
+    dest = ROOT/'output'/video.stem
+    dest.mkdir(parents=True,exist_ok=True)
+    (dest/'transcript.json').write_text(json.dumps(segments,ensure_ascii=False,indent=2),encoding='utf-8')
+    clips = candidates(segments,args.clips,args.seconds)
+    if not clips:
+        print('Nao encontrei trechos de fala longos o suficiente. Veja transcript.json.')
+        return
+    for i, clip in enumerate(clips,1):
+        name = f'clip_{i:02}.mp4'
+        print(f'Renderizando {i}/{len(clips)}: {clip["start"]:.1f}s - {clip["end"]:.1f}s')
+        render(video,dest/name,segments,clip,args.framing)
+        clip['file'] = name
+    (dest/'clips.json').write_text(json.dumps(clips,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(f'Concluido! {len(clips)} clipe(s) em {dest}')
+
+
+if __name__ == '__main__':
+    main()
