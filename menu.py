@@ -127,9 +127,9 @@ def run_item(item):
         value = input('Duracao alvo: 1=25s, 2=35s, 3=65s [Enter=2]: ').strip()
         if value not in ('','1','2','3'): print('Opcao invalida.'); return
         seconds={'1':25,'2':35,'3':65,'':35}[value]
-    args = [sys.executable,str(ROOT/'longmode.py'),item['url'],'--mode',{1:'audio',2:'full',3:'download'}[action], '--quality',str(quality),'--resolution',str(resolution),'--threads',str(threads),'--model',model,'--fps',str(fps),'--clips',str(count),'--seconds',str(seconds)]
+    args = [sys.executable,'-X','faulthandler','-u',str(ROOT/'longmode.py'),item['url'],'--mode',{1:'audio',2:'full',3:'download'}[action], '--quality',str(quality),'--resolution',str(resolution),'--threads',str(threads),'--model',model,'--fps',str(fps),'--clips',str(count),'--seconds',str(seconds)]
     status=subprocess.run(args,cwd=ROOT).returncode
-    print('Operacao encerrada. Confira a pasta output e mensagens.' if not status else 'Falha. Veja mensagens acima.')
+    print('Operacao encerrada. Confira a pasta output e mensagens.' if not status else f'Falha. Codigo de saida: {status} (0x{status & 0xffffffff:08X}). Veja mensagens acima.')
 
 
 def creator(data,record):

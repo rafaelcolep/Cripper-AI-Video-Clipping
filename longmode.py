@@ -5,6 +5,9 @@ import json
 import math
 import subprocess
 import tempfile
+import time
+import faulthandler
+faulthandler.enable()
 from datetime import datetime
 from pathlib import Path
 
@@ -25,23 +28,48 @@ def downloaded(folder, prefix):
     return files[0]
 
 
-def transcribe_chunks(audio, work, args):
+def save_json(path, value):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+    tmp.replace(path)
+
+
+def transcribe_chunks(audio, work, args, checkpoint, signature):
     from faster_whisper import WhisperModel
+    print('Verificando arquivo de audio...', flush=True)
     duration, streams = probe(audio)
     if not math.isfinite(duration) or duration<=0 or 'audio' not in streams or 'video' in streams:
         raise RuntimeError('Esperava um arquivo somente de audio.')
+    partial = json.loads(checkpoint.read_text(encoding='utf-8')) if checkpoint.exists() else {}
+    if partial.get('signature') != signature or partial.get('audio_duration') != duration:
+        partial = {}
+    segments = partial.get('segments', [])
+    detected = partial.get('language')
+    first = partial.get('next_offset', 0)
+    print(f'Carregando Whisper {args.model} (CPU INT8, {args.threads} threads)...', flush=True)
     model = WhisperModel(args.model, device='cpu', compute_type='int8', cpu_threads=args.threads,num_workers=1)
-    segments=[]
-    detected=None
-    for offset in range(0,math.ceil(duration),600):
-        print(f'Transcrevendo audio: {offset/60:.0f} / {duration/60:.1f} min',flush=True)
+    print('Whisper carregado. Iniciando transcricao.', flush=True)
+    if first:
+        print(f'Retomando de {first/60:.1f} min.', flush=True)
+    started = time.monotonic()
+    last = 0
+    for offset in range(first,math.ceil(duration),600):
+        print(f'Preparando bloco: {offset/60:.1f} / {duration/60:.1f} min',flush=True)
         wav=work/'chunk.wav'
-        subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-ss',str(offset),'-i',str(audio),'-t','600','-vn','-ac','1','-ar','16000','-c:a','pcm_s16le',str(wav)],check=True)
+        subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-threads','2','-ss',str(offset),'-i',str(audio),'-t','600','-vn','-ac','1','-ar','16000','-c:a','pcm_s16le',str(wav)],check=True)
+        print('Audio preparado. Reconhecendo falas...',flush=True)
         result, info=model.transcribe(str(wav),language=detected,word_timestamps=True,vad_filter=True,beam_size=1)
         for s in result:
             segments.append({'start':s.start+offset,'end':s.end+offset,'text':s.text.strip(),'words':[{'start':w.start+offset,'end':w.end+offset,'word':w.word} for w in (s.words or []) if w.start is not None and w.end is not None]})
+            now=time.monotonic()
+            if now-last>=10:
+                pos=min(duration, offset+s.end)
+                print(f'Progresso aproximado: {100*pos/duration:.1f}% | {pos/60:.1f}/{duration/60:.1f} min | tempo desta sessao: {(now-started)/60:.1f} min',flush=True)
+                last=now
         if detected is None and segments:
             detected=info.language
+        save_json(checkpoint, {'signature':signature,'audio_duration':duration,'next_offset':offset+600,'segments':segments,'language':detected})
+        print(f'Bloco salvo: {100*min(duration,offset+600)/duration:.1f}%',flush=True)
         wav.unlink()
     return segments, detected
 
@@ -98,11 +126,24 @@ def main():
             segments,language=cached['segments'],cached['language']
             print('Transcricao em cache reutilizada.',flush=True)
         else:
-            print('Baixando SOMENTE audio. Se a fonte nao oferecer audio separado, esta operacao falhara.',flush=True)
-            ytdlp('--no-playlist','--no-live-from-start','--match-filter','!is_live & live_status !=? is_upcoming','-f','ba','-o',str(work/'audio.%(ext)s'),'--',a.url)
-            audio=downloaded(work,'audio')
-            segments,language=transcribe_chunks(audio,work,a)
-            tmp=cache.with_suffix('.tmp'); tmp.write_text(json.dumps({'signature':signature,'segments':segments,'language':language},ensure_ascii=False),encoding='utf-8'); tmp.replace(cache)
+            audio_cache=dest/'audio_cache'
+            audio_cache.mkdir(exist_ok=True)
+            checkpoint=dest/f'partial_{a.model}.json'
+            try:
+                audio=downloaded(audio_cache,'audio')
+                actual, streams=probe(audio)
+                if streams != {'audio'} or abs(actual-duration)>max(5,duration*.02):
+                    raise RuntimeError('Audio em cache invalido; remova o arquivo de audio_cache e tente novamente.')
+                print('Reutilizando audio local:',audio,flush=True)
+            except RuntimeError as e:
+                if not str(e).startswith('Arquivo final nao identificado:'):
+                    raise
+                print('Baixando SOMENTE audio. O arquivo sera preservado ate a transcricao terminar.',flush=True)
+                ytdlp('--no-playlist','--no-live-from-start','--match-filter','!is_live & live_status !=? is_upcoming','-f','ba','-o',str(audio_cache/'audio.%(ext)s'),'--',a.url)
+                audio=downloaded(audio_cache,'audio')
+            segments,language=transcribe_chunks(audio,work,a,checkpoint,signature)
+            save_json(cache, {'signature':signature,'segments':segments,'language':language})
+            checkpoint.unlink(missing_ok=True)
             audio.unlink()
         clips=candidates(segments,a.clips,a.seconds,61 if a.seconds==65 else 5)
         if not clips:
@@ -126,5 +167,7 @@ def main():
 
 if __name__=='__main__':
     try: main()
+    except KeyboardInterrupt:
+        print('Interrompido. Audio e blocos concluidos permanecem no cache, se disponiveis.',flush=True); raise SystemExit(130)
     except (RuntimeError,ValueError,OSError,subprocess.CalledProcessError) as e:
         print('Falha:',e); print('Nenhum fallback automatico para download integral.'); raise SystemExit(1)
