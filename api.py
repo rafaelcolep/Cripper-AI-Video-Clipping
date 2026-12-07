@@ -1,0 +1,172 @@
+"""API local do Cripper v0.6. Executar com um unico worker."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import uuid
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+ROOT = Path(__file__).resolve().parent
+APP_VERSION = '0.6.0'
+app = FastAPI(title='Cripper API', version=APP_VERSION)
+lock = threading.Lock()
+jobs = {}
+active = None
+PROFILES = {'eco': (720, 2, 'tiny'), 'balanced': (1080, 4, 'base')}
+ALLOWED_HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'twitch.tv', 'www.twitch.tv', 'clips.twitch.tv', 'kick.com', 'www.kick.com'}
+
+
+@app.middleware('http')
+async def local_only(request: Request, call_next):
+    if request.url.hostname not in {'127.0.0.1', 'localhost'}:
+        return JSONResponse({'detail': 'Acesso apenas local.'}, status_code=403)
+    origin = request.headers.get('origin')
+    if origin and origin not in {'http://127.0.0.1:8000', 'http://localhost:8000'}:
+        return JSONResponse({'detail': 'Origem nao autorizada.'}, status_code=403)
+    if request.method == 'POST' and request.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+        return JSONResponse({'detail': 'Use application/json.'}, status_code=415)
+    return await call_next(request)
+
+
+class ClipRequest(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+    clips: int = Field(default=1, ge=1, le=10)
+    seconds: Literal[25, 35, 65] = 35
+    profile: Literal['eco', 'balanced'] = 'balanced'
+    framing: Literal['crop', 'fit', 'track'] = 'crop'
+    captions: Literal['viral', 'clean'] = 'viral'
+    encoder: Literal['auto', 'cpu'] = 'auto'
+    authorized: bool = False
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def validate_url(url):
+    try:
+        p = urlsplit(url)
+        return p.scheme == 'https' and p.hostname in ALLOWED_HOSTS and not p.username and not p.password and p.port in (None, 443) and bool(p.path.strip('/')) and not any(c.isspace() for c in url)
+    except ValueError:
+        return False
+
+
+def command(data):
+    quality, threads, model = PROFILES[data.profile]
+    return [sys.executable, '-X', 'faulthandler', '-u', str(ROOT / 'longmode.py'), data.url,
+            '--mode', 'audio', '--quality', str(quality), '--resolution', str(quality),
+            '--threads', str(threads), '--model', model, '--fps', '30',
+            '--clips', str(data.clips), '--seconds', str(data.seconds),
+            '--framing', data.framing, '--captions', data.captions, '--encoder', data.encoder]
+
+
+def run_job(job_id, data):
+    global active
+    status, code = 'failed', None
+    try:
+        env = dict(os.environ, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+        with subprocess.Popen(command(data), cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', env=env) as proc:
+            # A autorizacao explicita no POST tambem confirma a renderizacao dos trechos.
+            try:
+                proc.stdin.write('s\n')
+                proc.stdin.close()
+            except BrokenPipeError:
+                pass
+            for line in proc.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                with lock:
+                    job = jobs[job_id]
+                    job['logs'].append(line[-2000:])
+                    if line.startswith('Clipes em:'):
+                        job['rendered'] = True
+                    if 'Transcricao em cache reutilizada' in line:
+                        job['transcript_progress'] = 100.0
+                    match = re.search(r'(?:Progresso aproximado|Bloco salvo):\s*([\d.]+)%', line)
+                    if match:
+                        job['transcript_progress'] = max(job['transcript_progress'] or 0, min(100, float(match.group(1))))
+            code = proc.wait()
+        with lock:
+            status = 'completed' if code == 0 and jobs[job_id]['rendered'] else 'no_clips' if code == 0 else 'failed'
+    except Exception as exc:
+        with lock:
+            jobs[job_id]['logs'].append(f'{type(exc).__name__}: {exc}')
+    finally:
+        with lock:
+            jobs[job_id].update(status=status, exit_code=code, finished_at=now())
+            active = None
+
+
+def snapshot(job):
+    return {**job, 'logs': list(job['logs'])}
+
+
+@app.get('/api/health')
+def health():
+    return {'status': 'online', 'version': APP_VERSION, 'engine_present': (ROOT / 'longmode.py').is_file(),
+            'dependencies': {name: shutil.which(name) is not None for name in ('ffmpeg', 'ffprobe')},
+            'active_job': active}
+
+
+@app.get('/api/jobs')
+def list_jobs():
+    with lock:
+        return [snapshot(j) for j in reversed(list(jobs.values()))]
+
+
+@app.get('/api/jobs/{job_id}')
+def get_job(job_id: str):
+    with lock:
+        if job_id not in jobs:
+            raise HTTPException(404, 'Tarefa nao encontrada.')
+        return snapshot(jobs[job_id])
+
+
+@app.post('/api/jobs', status_code=202)
+def create_job(data: ClipRequest):
+    global active
+    if not data.authorized:
+        raise HTTPException(400, 'Confirme a autorizacao para baixar e gerar os cortes automaticamente.')
+    if not validate_url(data.url):
+        raise HTTPException(400, 'Use uma URL HTTPS de video do YouTube, Twitch ou Kick.')
+    if not (ROOT / 'longmode.py').is_file() or not (ROOT / 'cliphunter.py').is_file():
+        raise HTTPException(503, 'Motor ausente: instale a v0.5 sobre a pasta existente do Cripper.')
+    if not all(shutil.which(name) for name in ('ffmpeg', 'ffprobe')):
+        raise HTTPException(503, 'FFmpeg ou FFprobe nao encontrado no PATH.')
+    with lock:
+        if active is not None:
+            raise HTTPException(409, 'Ja existe uma tarefa em andamento.')
+        while len(jobs) >= 30:
+            jobs.pop(next(iter(jobs)))
+        job_id = uuid.uuid4().hex
+        active = job_id
+        job = {'id': job_id, 'status': 'running', 'created_at': now(), 'finished_at': None,
+               'request': data.model_dump(), 'transcript_progress': None, 'rendered': False,
+               'exit_code': None, 'logs': deque(maxlen=250)}
+        jobs[job_id] = job
+        try:
+            threading.Thread(target=run_job, args=(job_id, data), daemon=False).start()
+        except Exception:
+            jobs.pop(job_id)
+            active = None
+            raise
+        return snapshot(job)
+
+
+@app.get('/api/clips')
+def list_clips():
+    root = ROOT / 'output'
+    from storage import clips
+    return [{'path': p.relative_to(root).as_posix(), 'size_bytes': p.stat().st_size} for p in clips(root)]
