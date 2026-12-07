@@ -78,8 +78,8 @@ def shifted(segments, offset, end):
     return [{'start':s['start']-offset,'end':s['end']-offset,'text':s['text'],'words':[dict(w,start=w['start']-offset,end=w['end']-offset) for w in s['words']]} for s in segments if s['end']>offset and s['start']<end]
 
 
-def video_section(url, start, end, quality, work, prefix):
-    ytdlp('--no-playlist','--windows-filenames','--no-live-from-start','--match-filter','!is_live & live_status !=? is_upcoming','-f',f'bv*[height<={quality}]+ba/b[height<={quality}]','--merge-output-format','mp4','--download-sections',f'*{start:.3f}-{end:.3f}','--force-keyframes-at-cuts','-o',str(work/(prefix+'.%(ext)s')),'--',url)
+def video_section(url, start, end, quality, work, prefix, fps=30):
+    ytdlp('--no-playlist','--windows-filenames','--no-live-from-start','--match-filter','!is_live & live_status !=? is_upcoming','-f',f'bv[height<={quality}][fps<={fps}][vcodec^=avc1]+ba/b[height<={quality}][fps<={fps}][vcodec^=avc1]/bv[height<={quality}][fps<={fps}]+ba/b[height<={quality}][fps<={fps}]/bv[height<={quality}]+ba/b[height<={quality}]','--merge-output-format','mp4','--download-sections',f'*{start:.3f}-{end:.3f}','--force-keyframes-at-cuts','--downloader-args','ffmpeg_i:-threads 2','--downloader-args','ffmpeg_o:-threads 2 -preset veryfast','-o',str(work/(prefix+'.%(ext)s')),'--',url)
     path=downloaded(work,prefix)
     length, streams=probe(path)
     if not {'video','audio'} <= streams or abs(length-(end-start))>2:
@@ -97,7 +97,10 @@ def main():
     p.add_argument('--clips',type=int,choices=range(1,11),default=2)
     p.add_argument('--seconds',type=int,choices=[25,35,65],default=35)
     p.add_argument('--fps',type=int,choices=[30,60],default=30)
-    p.add_argument('--framing',choices=['fit','crop'],default='fit')
+    p.add_argument('--framing',choices=['fit','crop','track'],default='crop')
+    p.add_argument('--captions',choices=['clean','viral'],default='viral')
+    p.add_argument('--encoder',choices=['cpu','auto','gpu'],default='auto')
+    p.add_argument('--rank-model',default=None)
     a=p.parse_args()
     info=json.loads(ytdlp('--no-playlist','--dump-single-json','--skip-download','--',a.url,capture=True).stdout)
     duration=info.get('duration')
@@ -114,7 +117,7 @@ def main():
         video=fetch({'url':a.url},key,a.quality)
         if a.mode=='full':
             import sys
-            subprocess.run([sys.executable,str(ROOT/'cripper.py'),str(video),'--clips',str(a.clips),'--seconds',str(a.seconds),'--minimum',str(61 if a.seconds==65 else 5),'--resolution',str(a.resolution),'--cpu-threads',str(a.threads),'--beam-size','1','--model',a.model,'--framing',a.framing,'--fps',str(a.fps),'--reuse-transcript'],check=True)
+            subprocess.run([sys.executable,str(ROOT/'cripper.py'),str(video),'--clips',str(a.clips),'--seconds',str(a.seconds),'--minimum',str(61 if a.seconds==65 else 5),'--resolution',str(a.resolution),'--cpu-threads',str(a.threads),'--beam-size','1','--model',a.model,'--framing',a.framing,'--fps',str(a.fps),'--reuse-transcript','--captions',a.captions,'--encoder',a.encoder]+(['--rank-model',a.rank_model] if a.rank_model else []),check=True)
         return
     dest.mkdir(parents=True,exist_ok=True)
     cache=dest/f'transcript_audio_{a.model}.json'
@@ -145,7 +148,7 @@ def main():
             save_json(cache, {'signature':signature,'segments':segments,'language':language})
             checkpoint.unlink(missing_ok=True)
             audio.unlink()
-        clips=candidates(segments,a.clips,a.seconds,61 if a.seconds==65 else 5)
+        clips=candidates(segments,a.clips,a.seconds,61 if a.seconds==65 else 5,a.rank_model)
         if not clips:
             print('Nenhum trecho de fala adequado. Transcricao preservada.'); return
         print('Trechos sugeridos:')
@@ -156,10 +159,12 @@ def main():
         finished=[]
         for i,c in enumerate(clips,1):
             start,end=c['start'],c['end']
-            path=video_section(a.url,start,end,a.quality,work,f'part_{i}')
+            print(f'Extraindo trecho {i}/{len(clips)}...',flush=True)
+            path=video_section(a.url,start,end,a.quality,work,f'part_{i}',a.fps)
             name=f'clip_{i:02}.mp4'
             relative=dict(c,start=0,end=end-start)
-            render(path,run/name,shifted(segments,start,end),relative,a.framing,a.resolution,min(a.threads,2),a.fps)
+            print(f'Renderizando clipe {i}/{len(clips)}...',flush=True)
+            render(path,run/name,shifted(segments,start,end),relative,a.framing,a.resolution,min(a.threads,2),a.fps,a.captions,a.encoder)
             finished.append(dict(c,file=name,language=language,status='needs_review',source_url=a.url))
             (run/'clips.json').write_text(json.dumps(finished,ensure_ascii=False,indent=2),encoding='utf-8')
             path.unlink()

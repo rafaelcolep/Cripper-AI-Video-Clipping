@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 HOOKS = re.compile(r'\b(nunca|sempre|porque|por que|como|segredo|verdade|erro|melhor|pior|imagina|sabia|incr[ií]vel|why|how|never|secret|mistake|best|worst)\b', re.I)
 
 
-def candidates(segments, count, target, minimum=12):
+def candidates(segments, count, target, minimum=12, rank_model=None):
     options = []
     for i, first in enumerate(segments):
         start = first['start']
@@ -33,14 +33,28 @@ def candidates(segments, count, target, minimum=12):
         score = min(4, len(text.split()) / duration) + min(4, len(HOOKS.findall(text))) * .65
         score += .6 if '?' in text[:150] else 0
         score -= abs(duration - target) / target
+        # Penalize sponsor language, repeated filler, incomplete openings/endings.
+        score -= 2.0 * min(2,len(re.findall(r'\b(cupom|patrocinador|patrocinado|link na descri[cç][aã]o|use o c[oó]digo|sponsor|promo code|discount code)\b',text,re.I)))
+        score -= .7 if re.match(r'^(e|mas|ent[aã]o|porque|and|but|so)\b',text,re.I) else 0
+        score += .5 if text.rstrip().endswith(('.', '!', '?')) else -.4
+        score -= .5 if len(set(text.lower().split()))/max(1,len(text.split())) < .45 else 0
         options.append({'start':start,'end':end,'text':text,'score':round(score,3)})
     selected = []
     for opt in sorted(options, key=lambda x: x['score'], reverse=True):
         if all(min(opt['end'], s['end']) <= max(opt['start'], s['start']) for s in selected):
             selected.append(opt)
-            if len(selected) == count:
+            if len(selected) == (max(count,24) if rank_model else count):
                 break
-    return selected
+    if rank_model:
+        try:
+            from smartedit import rank_local
+            print('Classificando trechos com Ollama local...',flush=True)
+            ranked=rank_local(selected,count,rank_model)
+            if ranked: return ranked
+            print('O modelo nao selecionou nenhum trecho; usando heuristica.',flush=True)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print('Ranking local indisponivel; usando heuristica:',exc,flush=True)
+    return selected[:count]
 
 
 def timestamp(seconds):
@@ -51,43 +65,77 @@ def timestamp(seconds):
     return f'{h}:{m:02}:{s:02}.{cs:02}'
 
 
-def write_subtitles(path, segments, start, end):
-    header = '''[Script Info]
+def write_subtitles(path, segments, start, end, preset='viral'):
+    font, margin, outline = (74, 480, 6) if preset != 'clean' else (66,330,5)
+    header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
 PlayResY: 1920
-WrapStyle: 2
+WrapStyle: 0
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,66,&H00FFFFFF,&H0000FFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,80,80,330,1
+Style: Default,Arial,{font},&H00FFFFFF,&H0000FFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},2,2,96,132,{margin},1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-'''
-    lines = [header]
-    for seg in segments:
-        words = [w for w in seg['words'] if w['end'] > start and w['start'] < end]
-        for i in range(0, len(words), 4):
-            group = words[i:i+4]
-            a, b = max(start,group[0]['start']), min(end,group[-1]['end'])
-            if b <= a:
-                continue
-            text = ' '.join(w['word'].strip() for w in group)
-            text = text.replace('\\',' ').replace('{','(').replace('}',')').replace('\n',' ')
+"""
+    lines=[header]
+    def clean(text):
+        return text.replace('\\',' ').replace('{','(').replace('}',')').replace('\n',' ').replace('\r',' ').strip()
+    def event(a,b,text):
+        if round((b-start)*100)>round((a-start)*100):
             lines.append(f'Dialogue: 0,{timestamp(a-start)},{timestamp(b-start)},Default,,0,0,0,,{text}\n')
-    path.write_text(''.join(lines), encoding='utf-8')
+    words=[]
+    for seg in segments:
+        words.extend(w for w in seg.get('words',[]) if w.get('start') is not None and w.get('end') is not None and w['end']>start and w['start']<end and clean(w['word']))
+    words.sort(key=lambda w:w['start'])
+    groups=[]; group=[]
+    for w in words:
+        if group and (len(group)>=4 or sum(len(v['word']) for v in group)+len(w['word'])>24 or w['start']-group[-1]['end']>.65 or group[-1]['word'].strip().endswith(('.','!','?'))):
+            groups.append(group); group=[]
+        group.append(w)
+    if group: groups.append(group)
+    for group in groups:
+        a=max(start,group[0]['start']); b=min(end,group[-1]['end'])
+        if b<=a: continue
+        tokens=[clean(w['word']) for w in group]
+        if preset=='clean': event(a,b,' '.join(tokens)); continue
+        tokens=[t.upper() for t in tokens]
+        for i,w in enumerate(group):
+            t0=max(a,w['start']); t1=min(b,group[i+1]['start'] if i+1<len(group) else b)
+            t1=max(t0,t1)
+            text=' '.join((r'{\c&H00DFFF&}'+t+r'{\c&HFFFFFF&}') if j==i else t for j,t in enumerate(tokens))
+            event(t0,t1,text)
+    path.write_text(''.join(lines),encoding='utf-8')
 
 
-def render(video, output, segments, clip, framing, resolution=720, threads=2, fps=30):
-    start, end = clip['start'], clip['end']
-    width, height = (720, 1280) if resolution == 720 else (1080, 1920)
+def render(video, output, segments, clip, framing, resolution=720, threads=2, fps=30, captions='viral', encoder='cpu'):
+    from smartedit import face_commands, encoder_args
+    start,end=clip['start'],clip['end']
+    width,height=(720,1280) if resolution==720 else (1080,1920)
     with tempfile.TemporaryDirectory() as d:
-        write_subtitles(Path(d)/'captions.ass',segments,start,end)
-        if framing == 'crop':
-            vf = f'scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{height},setsar=1'
+        folder=Path(d)
+        write_subtitles(folder/'captions.ass',segments,start,end,captions)
+        if framing in ('crop','track'):
+            vf=f'scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2'
+            track=False
+            if framing=='track':
+                try: track=face_commands(video,start,end-start,folder,width,height)
+                except (ImportError,RuntimeError,ValueError,OSError,subprocess.SubprocessError) as exc:
+                    print('Rastreamento indisponivel; recorte central:',exc,flush=True)
+                if not track: print('Sem rastreamento neste trecho; recorte central.',flush=True)
+            vf+=f',sendcmd=f=track.txt,crop@follow={width}:{height}' if track else f',crop={width}:{height}'
+            vf+=',setsar=1'
         else:
-            vf = f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
-        vf += f',fps={fps},ass=captions.ass'
-        subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-filter_threads','1','-threads',str(threads),'-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:v:0','-map','0:a:0?','-vf',vf,'-c:v','libx264','-threads',str(threads),'-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(output.resolve())],cwd=d,check=True)
+            vf=f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
+        vf+=f',fps={fps},ass=captions.ass'
+        enc=encoder_args(encoder,threads)
+        cmd=['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-filter_threads','1','-threads',str(threads),'-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:v:0','-map','0:a:0?','-vf',vf]
+        tail=['-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(output.resolve())]
+        try: subprocess.run(cmd+enc+tail,cwd=d,check=True)
+        except subprocess.CalledProcessError:
+            if 'h264_nvenc' not in enc: raise
+            print('Falha NVENC; tentando CPU.',flush=True)
+            subprocess.run(cmd+encoder_args('cpu',threads)+tail,cwd=d,check=True)
 
 
 def main():
@@ -103,7 +151,10 @@ def main():
     p.add_argument('--minimum', type=int, default=12, help='Duracao minima em segundos; use 61 para cortes longos')
     p.add_argument('--reuse-transcript', action='store_true', help='Reutiliza transcricao existente se fonte e configuracao forem identicas')
     p.add_argument('--language', default=None, help='pt, en ou omitir para detectar')
-    p.add_argument('--framing', choices=['fit','crop'], default='fit')
+    p.add_argument('--framing', choices=['fit','crop','track'], default='crop')
+    p.add_argument('--captions',choices=['clean','viral'],default='viral')
+    p.add_argument('--encoder',choices=['cpu','auto','gpu'],default='auto')
+    p.add_argument('--rank-model',default=None)
     args = p.parse_args()
     if not 1 <= args.clips <= 30 or not 15 <= args.seconds <= 120 or not 1 <= args.minimum <= args.seconds:
         p.error('Use 1-30 clipes, 15-120 segundos e minimo entre 1 e a duracao alvo.')
@@ -137,7 +188,7 @@ def main():
         del result, model
         cache.write_text(json.dumps(segments,ensure_ascii=False,indent=2),encoding='utf-8')
         meta.write_text(json.dumps({'signature':signature,'detected_language':detected},ensure_ascii=False,indent=2),encoding='utf-8')
-    clips = candidates(segments,args.clips,args.seconds,args.minimum)
+    clips = candidates(segments,args.clips,args.seconds,args.minimum,args.rank_model)
     # Cada tentativa preserva os arquivos produzidos nas tentativas anteriores.
     from datetime import datetime
     run_dir = dest / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
@@ -148,7 +199,7 @@ def main():
     for i, clip in enumerate(clips,1):
         name = f'clip_{i:02}.mp4'
         print(f'Renderizando {i}/{len(clips)}: {clip["start"]:.1f}s - {clip["end"]:.1f}s')
-        render(video,run_dir/name,segments,clip,args.framing,args.resolution,min(args.cpu_threads,2),args.fps)
+        render(video,run_dir/name,segments,clip,args.framing,args.resolution,min(args.cpu_threads,2),args.fps,args.captions,args.encoder)
         clip['language'] = detected
         clip['duration'] = round(clip['end']-clip['start'],3)
         clip['status'] = 'needs_review'

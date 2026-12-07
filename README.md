@@ -1,54 +1,61 @@
-# Cripper — MVP 0.2
+# Cripper v0.5 — protótipo local
 
-Geração local de clipes verticais com legendas. Use somente vídeos próprios ou com autorização. Não publica nem baixa vídeos da internet.
+Aplicação Python para gerar cortes verticais legendados sob demanda, com fontes próprias ou autorizadas. Não há monitoramento automático, publicação nem promessa de monetização. Use downloads permitidos pela fonte; autorização autoral não garante elegibilidade nas redes.
 
-## Windows (PowerShell)
+## Atualizar uma instalação existente (Windows)
 
-Recomendado Python 3.11 ou 3.12, 64 bits. Se necessário:
-
-```powershell
-winget install --id Python.Python.3.12 -e
-winget install --id Gyan.FFmpeg -e
-```
-
-Feche e reabra o terminal após instalar. Abra a pasta extraída no VS Code ou no PowerShell:
+Feche os menus, extraia este ZIP sobre a pasta Cripper e substitua os scripts e documentação. Não apague `.venv`, `input`, `output` ou `criadores.json`. A assinatura do cache de áudio/transcrição da v0.4.1 permanece igual. A atualização inclui as versões de Faster Whisper/PyAV já corrigidas no Windows; não reinstale se estiverem funcionando.
 
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-ffmpeg -version
+# Execute na raiz do projeto
+.\.venv\Scripts\python.exe -X faulthandler -u menu.py
 ```
 
-Coloque um único vídeo MP4, MKV, MOV, WEBM ou AVI na pasta `input`. Para um primeiro teste, use 2–5 minutos de vídeo com fala clara.
+Para instalação nova: Python 3.12 x64, FFmpeg/FFprobe no PATH. Crie `.venv` com o Python 3.12, instale `requirements.txt` usando `.venv\Scripts\python.exe -m pip install -r requirements.txt`. O yt-dlp depende da compatibilidade das fontes e pode exigir Deno para YouTube. O modelo Whisper é baixado no primeiro uso.
+
+## Uso
+
+Selecione um criador e uma URL de vídeo gravado, confirme permissão, escolha modo de análise de áudio, número/duração dos cortes e opções de edição. O perfil Equilibrado usa Whisper base INT8, 4 threads, exportação 1080x1920 a 30 fps. Pressione Enter nas novas perguntas para recorte central, legendas amarelas dinâmicas, encoder automático e seleção por heurística.
+
+- **Legenda viral:** frases curtas em caixa alta, texto branco, palavra em reprodução amarela, contorno escuro e margem inferior maior. Preset branco também disponível.
+- **Enquadramento:** central 9:16 (padrão), fit (barras) ou rastreamento experimental do rosto dominante. Não identifica quem está falando. Rastreamento exige OpenCV opcional; se indisponível ou nenhum rosto detectado, usa recorte central.
+- **Encoder automático:** testa H.264 NVENC e usa CPU quando indisponível ou quando a renderização na GPU falha. Somente a codificação final é acelerada; filtros, transcrição e extração continuam na CPU. Downloads parciais preferem H.264/30 fps com fallback para formatos disponíveis, podendo ter resolução inferior à de exportação.
+- **Seleção:** heurística com penalidades para termos publicitários, repetições e frases possivelmente incompletas; ainda pode selecionar cortes ruins. Ranking semântico opcional usa um modelo Ollama local instalado e iniciado pelo usuário (não há download nem serviço iniciado pelo Cripper). A IA reclassifica uma lista curta de candidatos, não o podcast inteiro; falhas retornam à heurística. Não prevê viralização.
+- **Armazenamento (L):** lista tamanho dos resultados e permite remover exclusivamente os MP4 `clip_NN` de pastas de execução reconhecidas, mediante confirmação. Não remove transcrições, áudio, fontes, modelos ou JSON. A exclusão é permanente; não use enquanto outra execução gera arquivos.
+
+### Teste direto (sem retranscrever a fonte já armazenada)
 
 ```powershell
-.\.venv\Scripts\python.exe cripper.py --language pt
+.\.venv\Scripts\python.exe -u longmode.py "https://youtu.be/UrZHvpT37jo" --mode audio --clips 1 --seconds 35 --framing crop --captions viral --encoder auto
 ```
 
-Na primeira execução, o modelo Whisper base será baixado. A transcrição e renderização rodam na CPU, sem API paga. Para inglês, use `--language en`; omita para detectar automaticamente.
+Use esse link apenas se autorizado. A confirmação final antecede o download/renderização. Mesma URL, modelo e qualidade mantêm o cache v0.4.1. A seleção melhorada pode escolher outro trecho. Não é garantido que o áudio original ainda esteja armazenado: o programa o remove após concluir e salvar a transcrição.
 
-Os clipes MP4 de 1080x1920 e os arquivos JSON ficam em `output/<nome do video>`. O número de clipes é um máximo, não uma garantia. O enquadramento padrão preserva a imagem toda com barras; `--framing crop` preenche a tela cortando as laterais. Ainda não há rastreamento de rosto.
+### Módulos opcionais (não necessários para o primeiro teste)
 
-Exemplo:
+- OpenCV: ` .\.venv\Scripts\python.exe -m pip install opencv-python-headless `; depois selecione rastreamento no menu. Pode alterar dependências NumPy, valide em seu ambiente antes de uso.
+- Ollama: instalar separadamente e iniciar localmente um modelo leve de sua preferência. Informar o nome exato no menu. A análise é enviada apenas ao serviço local em `127.0.0.1:11434`; a execução do serviço depende do usuário. Sem teste real de modelo nesta versão.
 
-```powershell
-.\.venv\Scripts\python.exe cripper.py --clips 5 --seconds 40 --framing crop
+## Arquitetura
+
+```mermaid
+flowchart TD
+    A[Menu e cadastro] --> B[Metadados da fonte]
+    B --> C{Cache compativel?}
+    C -- Nao --> D[Audio separado e Whisper em blocos]
+    D --> E[Transcricao JSON incremental]
+    C -- Sim --> E
+    E --> F[Selecao heuristica / Ollama opcional]
+    F --> G[Confirmacao do usuario]
+    G --> H[Extracao parcial FFmpeg / yt-dlp]
+    H --> I[Crop / tracking opcional + legendas ASS]
+    I --> J[H264 CPU ou NVENC + MP4]
 ```
 
-## Limites desta versão
+`menu.py` controla operações; `longmode.py` administra VODs, cache e extração; `cripper.py` seleciona e renderiza; `smartedit.py` integra tracking e ranking opcional e encoder; `storage.py` controla exclusão de clipes; `cliphunter.py` consulta fontes.
 
-- Whisper usa IA para transcrição. Seleção de momentos por heurísticas simples de densidade de fala e palavras-chave; não é seleção semântica nem previsão de viralização.
-- Legendas em pequenos grupos de palavras, sem animação individual.
-- Vídeos sem fala podem não gerar clipes. As renderizações são armazenadas em subpastas distintas.
-- Sem download automático, agendamento, API de redes sociais ou painel de aprovação.
-- Revise legendas, enquadramento, contexto, direitos e qualidade antes de publicar.
+Consulte [BENCHMARKS.md](BENCHMARKS.md), [CHANGELOG.md](CHANGELOG.md) e [ROADMAP.md](ROADMAP.md).
 
-## Versao 0.2
+## Limites e validação
 
-- `configurar.bat`: cria o ambiente Python e instala dependencias (Python 3.12 e FFmpeg ja devem estar instalados).
-- `gerar_clipes.bat`: gera ate 3 cortes de cerca de 35 segundos, detecta portugues ou ingles automaticamente.
-- `gerar_clipes_longos.bat`: busca cortes de pelo menos 61 segundos, alvo de 70 segundos; a elegibilidade para monetizacao nao e garantida.
-- Os dois modos reutilizam a transcricao se o arquivo, modelo e idioma configurado forem iguais. Cada renderizacao vai para uma nova subpasta com data e hora.
-- `clips.json` inclui idioma detectado, duracao e estado de revisao. Nao traduz, nao dubla e nao publica automaticamente.
-- Os BATs devem ser executados localmente, sem permissao de administrador. Revise o codigo e use apenas videos autorizados. O primeiro download do modelo e a instalacao de dependencias exigem internet.
-- Para o modo longo, use material com pelo menos 2 minutos de fala continua; o sistema pode retornar zero cortes se nao houver intervalos adequados.
+v0.4.1 executada no Windows do usuário (YouTube, áudio longo, cache, clipes sincronizados e crop). v0.5 testada localmente com FFmpeg em Linux e amostras curtas; não houve execução completa da nova versão em Windows, download remoto real, hardware NVENC real ou modelo Ollama real. Twitch/Kick não foram validados. Não distribua mídia sem autorização. Antes de comercializar, revise licenças de todas as dependências e condições das plataformas.

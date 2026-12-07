@@ -128,6 +128,15 @@ def run_item(item):
         if value not in ('','1','2','3'): print('Opcao invalida.'); return
         seconds={'1':25,'2':35,'3':65,'':35}[value]
     args = [sys.executable,'-X','faulthandler','-u',str(ROOT/'longmode.py'),item['url'],'--mode',{1:'audio',2:'full',3:'download'}[action], '--quality',str(quality),'--resolution',str(resolution),'--threads',str(threads),'--model',model,'--fps',str(fps),'--clips',str(count),'--seconds',str(seconds)]
+    if action != 3:
+        framing=input('Enquadramento: 1=vertical central, 2=seguir rosto (OpenCV), 3=fit [Enter=1]: ').strip()
+        captions=input('Legenda: 1=amarela dinamica, 2=branca [Enter=1]: ').strip()
+        encoder=input('Codificador: 1=auto GPU/CPU, 2=CPU [Enter=1]: ').strip()
+        if framing not in ('','1','2','3') or captions not in ('','1','2') or encoder not in ('','1','2'):
+            print('Opcao invalida.'); return
+        args+=['--framing',{'':'crop','1':'crop','2':'track','3':'fit'}[framing],'--captions','clean' if captions=='2' else 'viral','--encoder','cpu' if encoder=='2' else 'auto']
+        rank=input('Modelo Ollama local (Enter = heuristica, ex. qwen2.5:3b): ').strip()
+        if rank: args+=['--rank-model',rank]
     status=subprocess.run(args,cwd=ROOT).returncode
     print('Operacao encerrada. Confira a pasta output e mensagens.' if not status else f'Falha. Codigo de saida: {status} (0x{status & 0xffffffff:08X}). Veja mensagens acima.')
 
@@ -170,12 +179,15 @@ def main():
         for i, record in enumerate(data, 1):
             status = 'INATIVO' if record['urls'] else 'SEM URL'
             print(f'{i}. {record["name"]} [{status}]')
-        print('A. Adicionar criador\n0. Encerrar')
+        print('A. Adicionar criador\nL. Gerenciar armazenamento\n0. Encerrar')
         choice = input('Opcao: ').strip().lower()
         if choice == '0':
             return
         if choice == 'a':
             edit(data)
+        elif choice == 'l':
+            from storage import menu as storage_menu
+            storage_menu()
         elif choice.isascii() and choice.isdigit() and 1 <= int(choice) <= len(data):
             creator(data, data[int(choice)-1])
         else:
