@@ -1,0 +1,5 @@
+# Um URL por linha. Remova o # das suas proprias fontes.
+# Para consultar um canal do YouTube, use o endereco da aba Videos:
+# https://www.youtube.com/@SEUCANAL/videos
+# Para importar, use somente fontes que permitem download e reutilizacao.
+# Tambem e possivel inserir o URL de um video individual.

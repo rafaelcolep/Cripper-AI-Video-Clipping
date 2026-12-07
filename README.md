@@ -1,4 +1,4 @@
-# Cripper — MVP 0.1
+# Cripper — MVP 0.2
 
 Geração local de clipes verticais com legendas. Use somente vídeos próprios ou com autorização. Não publica nem baixa vídeos da internet.
 
@@ -39,6 +39,16 @@ Exemplo:
 
 - Whisper usa IA para transcrição. Seleção de momentos por heurísticas simples de densidade de fala e palavras-chave; não é seleção semântica nem previsão de viralização.
 - Legendas em pequenos grupos de palavras, sem animação individual.
-- Vídeos sem fala podem não gerar clipes. Os arquivos de saída com os mesmos nomes podem ser sobrescritos em novas execuções.
+- Vídeos sem fala podem não gerar clipes. As renderizações são armazenadas em subpastas distintas.
 - Sem download automático, agendamento, API de redes sociais ou painel de aprovação.
 - Revise legendas, enquadramento, contexto, direitos e qualidade antes de publicar.
+
+## Versao 0.2
+
+- `configurar.bat`: cria o ambiente Python e instala dependencias (Python 3.12 e FFmpeg ja devem estar instalados).
+- `gerar_clipes.bat`: gera ate 3 cortes de cerca de 35 segundos, detecta portugues ou ingles automaticamente.
+- `gerar_clipes_longos.bat`: busca cortes de pelo menos 61 segundos, alvo de 70 segundos; a elegibilidade para monetizacao nao e garantida.
+- Os dois modos reutilizam a transcricao se o arquivo, modelo e idioma configurado forem iguais. Cada renderizacao vai para uma nova subpasta com data e hora.
+- `clips.json` inclui idioma detectado, duracao e estado de revisao. Nao traduz, nao dubla e nao publica automaticamente.
+- Os BATs devem ser executados localmente, sem permissao de administrador. Revise o codigo e use apenas videos autorizados. O primeiro download do modelo e a instalacao de dependencias exigem internet.
+- Para o modo longo, use material com pelo menos 2 minutos de fala continua; o sistema pode retornar zero cortes se nao houver intervalos adequados.

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 HOOKS = re.compile(r'\b(nunca|sempre|porque|por que|como|segredo|verdade|erro|melhor|pior|imagina|sabia|incr[ií]vel|why|how|never|secret|mistake|best|worst)\b', re.I)
 
 
-def candidates(segments, count, target):
+def candidates(segments, count, target, minimum=12):
     options = []
     for i, first in enumerate(segments):
         start = first['start']
@@ -26,7 +26,7 @@ def candidates(segments, count, target):
             continue
         end = group[-1]['end']
         duration = end - start
-        if duration < min(12, target * .5) or duration > target + 15:
+        if duration < max(minimum, target * .5) or duration > target + 15:
             continue
         text = ' '.join(s['text'] for s in group)
         score = min(4, len(text.split()) / duration) + min(4, len(HOOKS.findall(text))) * .65
@@ -94,11 +94,13 @@ def main():
     p.add_argument('--clips', type=int, default=3)
     p.add_argument('--seconds', type=int, default=35)
     p.add_argument('--model', default='base')
+    p.add_argument('--minimum', type=int, default=12, help='Duracao minima em segundos; use 61 para cortes longos')
+    p.add_argument('--reuse-transcript', action='store_true', help='Reutiliza transcricao existente se fonte e configuracao forem identicas')
     p.add_argument('--language', default=None, help='pt, en ou omitir para detectar')
     p.add_argument('--framing', choices=['fit','crop'], default='fit')
     args = p.parse_args()
-    if not 1 <= args.clips <= 30 or not 15 <= args.seconds <= 60:
-        p.error('Use 1-30 clipes e 15-60 segundos.')
+    if not 1 <= args.clips <= 30 or not 15 <= args.seconds <= 120 or not 1 <= args.minimum <= args.seconds:
+        p.error('Use 1-30 clipes, 15-120 segundos e minimo entre 1 e a duracao alvo.')
     if not shutil.which('ffmpeg'):
         p.error('FFmpeg nao encontrado. Instale e reabra o terminal.')
     video = args.video
@@ -109,25 +111,43 @@ def main():
         video = videos[0]
     if not video.is_file():
         p.error('Arquivo de video nao encontrado.')
-    from faster_whisper import WhisperModel
-    print('Carregando modelo e transcrevendo...')
-    model = WhisperModel(args.model,device='cpu',compute_type='int8')
-    result, info = model.transcribe(str(video),language=args.language,word_timestamps=True,vad_filter=True)
-    segments = [{'start':s.start,'end':s.end,'text':s.text.strip(),'words':[{'start':w.start,'end':w.end,'word':w.word} for w in (s.words or [])]} for s in result]
     dest = ROOT/'output'/video.stem
     dest.mkdir(parents=True,exist_ok=True)
-    (dest/'transcript.json').write_text(json.dumps(segments,ensure_ascii=False,indent=2),encoding='utf-8')
-    clips = candidates(segments,args.clips,args.seconds)
+    cache = dest/'transcript.json'
+    meta = dest/'transcript_meta.json'
+    stat = video.stat()
+    signature = {'source':str(video.resolve()),'bytes':stat.st_size,'mtime_ns':stat.st_mtime_ns,'model':args.model,'language':args.language}
+    if args.reuse_transcript and cache.is_file() and meta.is_file() and json.loads(meta.read_text(encoding='utf-8')).get('signature') == signature:
+        print('Reutilizando transcricao...')
+        segments = json.loads(cache.read_text(encoding='utf-8'))
+        detected = json.loads(meta.read_text(encoding='utf-8'))['detected_language']
+    else:
+        from faster_whisper import WhisperModel
+        print('Carregando modelo e transcrevendo...')
+        model = WhisperModel(args.model,device='cpu',compute_type='int8',cpu_threads=6)
+        result, info = model.transcribe(str(video),language=args.language,word_timestamps=True,vad_filter=True)
+        segments = [{'start':s.start,'end':s.end,'text':s.text.strip(),'words':[{'start':w.start,'end':w.end,'word':w.word} for w in (s.words or [])]} for s in result]
+        detected = info.language
+        cache.write_text(json.dumps(segments,ensure_ascii=False,indent=2),encoding='utf-8')
+        meta.write_text(json.dumps({'signature':signature,'detected_language':detected},ensure_ascii=False,indent=2),encoding='utf-8')
+    clips = candidates(segments,args.clips,args.seconds,args.minimum)
+    # Cada tentativa preserva os arquivos produzidos nas tentativas anteriores.
+    from datetime import datetime
+    run_dir = dest / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    run_dir.mkdir()
     if not clips:
         print('Nao encontrei trechos de fala longos o suficiente. Veja transcript.json.')
         return
     for i, clip in enumerate(clips,1):
         name = f'clip_{i:02}.mp4'
         print(f'Renderizando {i}/{len(clips)}: {clip["start"]:.1f}s - {clip["end"]:.1f}s')
-        render(video,dest/name,segments,clip,args.framing)
+        render(video,run_dir/name,segments,clip,args.framing)
+        clip['language'] = detected
+        clip['duration'] = round(clip['end']-clip['start'],3)
+        clip['status'] = 'needs_review'
         clip['file'] = name
-    (dest/'clips.json').write_text(json.dumps(clips,ensure_ascii=False,indent=2),encoding='utf-8')
-    print(f'Concluido! {len(clips)} clipe(s) em {dest}')
+    (run_dir/'clips.json').write_text(json.dumps(clips,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(f'Concluido! {len(clips)} clipe(s) em {run_dir}')
 
 
 if __name__ == '__main__':
