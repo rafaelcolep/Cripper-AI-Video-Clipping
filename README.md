@@ -6,13 +6,13 @@
 
 Plataforma full stack de automação audiovisual que transforma vídeos, podcasts e transmissões em cortes verticais com legendas dinâmicas, análise semântica e uma biblioteca de clipes organizada.
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.9.0-16a34a)
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-API_REST-009688?logo=fastapi&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
-![Ollama](https://img.shields.io/badge/Ollama-IA_local-222222?logo=ollama&logoColor=white)
-![FFmpeg](https://img.shields.io/badge/FFmpeg-v%C3%ADdeo-007808?logo=ffmpeg&logoColor=white)
+![Versão](docs/badges/versao.svg)
+![Python](docs/badges/python.svg)
+![FastAPI](docs/badges/fastapi.svg)
+![React](docs/badges/react.svg)
+![TypeScript](docs/badges/typescript.svg)
+![Ollama](docs/badges/ollama.svg)
+![FFmpeg](docs/badges/ffmpeg.svg)
 
 [Funcionalidades](#funcionalidades) · [Inteligência artificial](#inteligência-artificial-local) · [Arquitetura](#arquitetura) · [Instalação](#instalação-no-windows) · [Evolução](#evolução-do-projeto)
 
