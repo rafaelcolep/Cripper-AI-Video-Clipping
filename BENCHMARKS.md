@@ -36,3 +36,6 @@ Não medimos pico de CPU, RAM, energia, tempo final total, qualidade objetiva de
 ## v0.5
 
 Testes locais: renderização curta H.264/AAC 1080x1920; destaques ASS com tempos por palavra; fallback CPU sem GPU; detecção facial e recorte em amostra curta. NVENC real, Ollama e extração remota da nova versão ainda não validados.
+
+## v0.8 — IA local
+No Windows, Qwen3 4B Thinking gerou 150 tokens em 11,68 s (13,3 tokens/s), sem concluir a resposta. Qwen3 4B Instruct retornou classificação coerente em teste curto, sem medição de tempo. A integração real posterior exibiu notas, títulos e justificativas na interface. Isso não comprova qualidade objetiva nem velocidade em todas as fontes.

@@ -124,6 +124,7 @@ def main():
             subprocess.run([sys.executable,str(ROOT/'cripper.py'),str(video),'--clips',str(a.clips),'--seconds',str(a.seconds),'--minimum',str(61 if a.seconds==65 else 5),'--resolution',str(a.resolution),'--cpu-threads',str(a.threads),'--beam-size','1','--model',a.model,'--framing',a.framing,'--fps',str(a.fps),'--reuse-transcript','--captions',a.captions,'--encoder',a.encoder]+(['--rank-model',a.rank_model] if a.rank_model else []),check=True)
         return
     dest.mkdir(parents=True,exist_ok=True)
+    save_json(dest/'source.json', {'title':info.get('title') or a.url,'url':a.url,'id':info.get('id'),'extractor':info.get('extractor_key')})
     cache=dest/f'transcript_audio_{a.model}.json'
     signature={'url':a.url,'id':info.get('id'),'duration':duration,'model':a.model,'version':1}
     with tempfile.TemporaryDirectory(prefix='cripper_') as temp:
@@ -175,8 +176,8 @@ def main():
             relative=dict(c,start=0,end=end-start)
             print(f'Renderizando clipe {i}/{len(clips)}...',flush=True)
             render(path,run/name,shifted(segments,start,end),relative,a.framing,a.resolution,min(a.threads,2),a.fps,a.captions,a.encoder)
-            finished.append(dict(c,file=name,language=language,status='needs_review',source_url=a.url))
-            (run/'clips.json').write_text(json.dumps(finished,ensure_ascii=False,indent=2),encoding='utf-8')
+            finished.append(dict(c,file=name,language=language,status='needs_review',source_url=a.url,source_title=info.get('title') or a.url,category=a.category if a.selection=='smart' else None))
+            save_json(run/'clips.json', finished)
             path.unlink()
         print('Clipes em:',run,flush=True)
 

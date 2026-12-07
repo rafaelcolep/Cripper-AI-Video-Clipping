@@ -1,9 +1,15 @@
 # Histórico de versões
 
+## 0.9
+- Biblioteca agrupada por vídeo original, busca textual, filtros por nota, fonte e categoria solicitada, ordenação e seleção múltipla.
+- Metadados persistidos em JSON; notas e temas existentes recuperados de clips.json. Títulos ausentes podem ser editados localmente.
+- Exclusão permanente restrita aos MP4 reconhecidos, com confirmação e bloqueio durante tarefa ativa; cache preservado.
+- Notas editoriais não representam probabilidades reais de viralização.
+
 ## 0.8
 - Seleção inteligente experimental no fluxo web/audio via Qwen3 4B Instruct, lotes pequenos, notas e justificativas estruturadas, categorias, cache e limiar mínimo.
 - Falhas da IA são explícitas; não há fallback silencioso neste modo. Seleção rápida preservada.
-- 14 testes Python passaram, incluindo respostas simuladas do Ollama; validação com o modelo real e compilação frontend pendentes no Windows.
+- 14 testes Python passaram, incluindo respostas simuladas do Ollama; posteriormente a interface e a análise com o modelo real foram observadas no Windows. A qualidade dos cortes continua em avaliação.
 
 ## 0.7
 - Interface React/TypeScript local, formulário de geração, acompanhamento de transcrição e biblioteca de clipes.

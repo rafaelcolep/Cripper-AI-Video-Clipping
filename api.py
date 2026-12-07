@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent
-APP_VERSION = '0.8.0'
+APP_VERSION = '0.9.0'
 app = FastAPI(title='Cripper API', version=APP_VERSION)
 lock = threading.Lock()
 jobs = {}
@@ -170,6 +170,52 @@ def create_job(data: ClipRequest):
 
 @app.get('/api/clips')
 def list_clips():
+    from library import listing
+    return listing(ROOT / 'output')
+
+
+class DeleteClips(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=500)
+
+
+@app.post('/api/clips/delete')
+def delete_clips(data: DeleteClips):
+    from library import available
+    with lock:
+        if active is not None:
+            raise HTTPException(409, 'Aguarde a tarefa terminar para excluir clipes.')
+        files = available(ROOT / 'output')
+        paths = list(dict.fromkeys(data.paths))
+        if any(p not in files for p in paths):
+            raise HTTPException(404, 'Um ou mais clipes não existem. Atualize a biblioteca.')
+        removed, failed = [], []
+        for rel in paths:
+            try:
+                files[rel].unlink()
+                removed.append(rel)
+            except OSError:
+                failed.append(rel)
+        return {'removed': removed, 'failed': failed}
+
+
+class SourceTitle(BaseModel):
+    source_id: str = Field(min_length=1, max_length=300)
+    title: str = Field(min_length=1, max_length=300)
+
+
+@app.post('/api/clips/source-title')
+def source_title(data: SourceTitle):
+    from library import listing, read_json, atomic_json
     root = ROOT / 'output'
-    from storage import clips
-    return [{'path': p.relative_to(root).as_posix(), 'size_bytes': p.stat().st_size} for p in clips(root)]
+    with lock:
+        if root.is_symlink() or not any(r['source_id']==data.source_id for r in listing(root)):
+            raise HTTPException(404, 'Vídeo não encontrado.')
+        title = data.title.strip()
+        if not title:
+            raise HTTPException(400, 'Informe um título.')
+        path = root/'source_titles.json'
+        titles = read_json(path,{})
+        if not isinstance(titles,dict): titles={}
+        titles[data.source_id] = title
+        atomic_json(path,titles)
+        return {'title': title}
