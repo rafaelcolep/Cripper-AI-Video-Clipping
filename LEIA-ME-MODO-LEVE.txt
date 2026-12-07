@@ -1,0 +1,16 @@
+Cripper + ClipHunter - modo leve
+
+Extraia os 3 arquivos na pasta existente Cripper, substituindo os dois scripts .py.
+Nao substitui canais.txt, .venv, input, output ou hunter_state.
+
+Consulta sem download:
+.\.venv\Scripts\python.exe cliphunter.py --per-channel 2
+
+Primeiro teste com fonte autorizada:
+.\.venv\Scripts\python.exe cliphunter.py --download --process --per-channel 2 --max-videos 1 --max-minutes 10 --clips 1
+
+Padrao Hunter: 2 tentativas de importacao, fontes de ate 30 minutos, download ate 720p, 2 clipes por fonte, saida vertical 720x1280, Whisper base INT8, 3 threads CPU, beam 2, FFmpeg ate 2 threads de codec e 1 de filtro.
+--resolution 1080 produz 1080x1920. --quality 480 reduz resolucao de download. --cpu-threads 2 reduz threads configuradas do Whisper. --model tiny pode reduzir processamento e precisao. --delete-source remove apenas a fonte importada pelo Hunter apos sucesso; por padrao preserva arquivos. Reprocessamento a partir da fonte excluida exigira novo download e pode exigir limpar marcador .done manualmente. Use com cuidado.
+Limite de duracao so se aplica a importacao pelo Hunter; entrada local direta nao tem esse limite. Duracao desconhecida e lives em andamento sao ignoradas. Limites de threads nao garantem teto de uso da CPU. Catalogo apenas lista resultados; nao mede viralidade.
+
+Testes feitos em Linux: sintaxe, renderizacao 720x1280 de video sintetico, filtro de duracao e limite de importacao com respostas simuladas. Downloads reais e transcricao ainda precisam de teste no Windows.

@@ -76,22 +76,26 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     path.write_text(''.join(lines), encoding='utf-8')
 
 
-def render(video, output, segments, clip, framing):
+def render(video, output, segments, clip, framing, resolution=720, threads=2):
     start, end = clip['start'], clip['end']
+    width, height = (720, 1280) if resolution == 720 else (1080, 1920)
     with tempfile.TemporaryDirectory() as d:
         write_subtitles(Path(d)/'captions.ass',segments,start,end)
         if framing == 'crop':
-            vf = 'scale=1080:1920:force_original_aspect_ratio=increase:force_divisible_by=2,crop=1080:1920,setsar=1'
+            vf = f'scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{height},setsar=1'
         else:
-            vf = 'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2,setsar=1'
+            vf = f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
         vf += ',ass=captions.ass'
-        subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:v:0','-map','0:a:0?','-vf',vf,'-c:v','libx264','-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(output.resolve())],cwd=d,check=True)
+        subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-filter_threads','1','-threads',str(threads),'-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:v:0','-map','0:a:0?','-vf',vf,'-c:v','libx264','-threads',str(threads),'-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(output.resolve())],cwd=d,check=True)
 
 
 def main():
     p = argparse.ArgumentParser(description='Gera clipes verticais legendados de um video local.')
     p.add_argument('video', nargs='?', type=Path)
-    p.add_argument('--clips', type=int, default=3)
+    p.add_argument('--clips', type=int, default=2)
+    p.add_argument('--resolution', type=int, choices=[720,1080], default=720)
+    p.add_argument('--cpu-threads', type=int, choices=range(1,13), default=3)
+    p.add_argument('--beam-size', type=int, choices=range(1,6), default=2)
     p.add_argument('--seconds', type=int, default=35)
     p.add_argument('--model', default='base')
     p.add_argument('--minimum', type=int, default=12, help='Duracao minima em segundos; use 61 para cortes longos')
@@ -116,7 +120,7 @@ def main():
     cache = dest/'transcript.json'
     meta = dest/'transcript_meta.json'
     stat = video.stat()
-    signature = {'source':str(video.resolve()),'bytes':stat.st_size,'mtime_ns':stat.st_mtime_ns,'model':args.model,'language':args.language}
+    signature = {'source':str(video.resolve()),'bytes':stat.st_size,'mtime_ns':stat.st_mtime_ns,'model':args.model,'language':args.language,'beam_size':args.beam_size}
     if args.reuse_transcript and cache.is_file() and meta.is_file() and json.loads(meta.read_text(encoding='utf-8')).get('signature') == signature:
         print('Reutilizando transcricao...')
         segments = json.loads(cache.read_text(encoding='utf-8'))
@@ -124,10 +128,11 @@ def main():
     else:
         from faster_whisper import WhisperModel
         print('Carregando modelo e transcrevendo...')
-        model = WhisperModel(args.model,device='cpu',compute_type='int8',cpu_threads=6)
-        result, info = model.transcribe(str(video),language=args.language,word_timestamps=True,vad_filter=True)
+        model = WhisperModel(args.model,device='cpu',compute_type='int8',cpu_threads=args.cpu_threads, num_workers=1)
+        result, info = model.transcribe(str(video),language=args.language,word_timestamps=True,vad_filter=True,beam_size=args.beam_size)
         segments = [{'start':s.start,'end':s.end,'text':s.text.strip(),'words':[{'start':w.start,'end':w.end,'word':w.word} for w in (s.words or [])]} for s in result]
         detected = info.language
+        del result, model
         cache.write_text(json.dumps(segments,ensure_ascii=False,indent=2),encoding='utf-8')
         meta.write_text(json.dumps({'signature':signature,'detected_language':detected},ensure_ascii=False,indent=2),encoding='utf-8')
     clips = candidates(segments,args.clips,args.seconds,args.minimum)
@@ -141,7 +146,7 @@ def main():
     for i, clip in enumerate(clips,1):
         name = f'clip_{i:02}.mp4'
         print(f'Renderizando {i}/{len(clips)}: {clip["start"]:.1f}s - {clip["end"]:.1f}s')
-        render(video,run_dir/name,segments,clip,args.framing)
+        render(video,run_dir/name,segments,clip,args.framing,args.resolution,min(args.cpu_threads,2))
         clip['language'] = detected
         clip['duration'] = round(clip['end']-clip['start'],3)
         clip['status'] = 'needs_review'
