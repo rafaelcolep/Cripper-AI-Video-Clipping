@@ -15,7 +15,8 @@ def candidates(segments, count, target, minimum=12):
     for i, first in enumerate(segments):
         start = first['start']
         group = []
-        for s in segments[i:]:
+        for j in range(i, len(segments)):
+            s = segments[j]
             if s['end'] - start > target + 12 and group:
                 break
             group.append(s)
@@ -26,7 +27,7 @@ def candidates(segments, count, target, minimum=12):
             continue
         end = group[-1]['end']
         duration = end - start
-        if duration < max(minimum, target * .5) or duration > target + 15:
+        if duration < minimum or duration > target + 15:
             continue
         text = ' '.join(s['text'] for s in group)
         score = min(4, len(text.split()) / duration) + min(4, len(HOOKS.findall(text))) * .65
@@ -76,7 +77,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     path.write_text(''.join(lines), encoding='utf-8')
 
 
-def render(video, output, segments, clip, framing, resolution=720, threads=2):
+def render(video, output, segments, clip, framing, resolution=720, threads=2, fps=30):
     start, end = clip['start'], clip['end']
     width, height = (720, 1280) if resolution == 720 else (1080, 1920)
     with tempfile.TemporaryDirectory() as d:
@@ -85,13 +86,14 @@ def render(video, output, segments, clip, framing, resolution=720, threads=2):
             vf = f'scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{height},setsar=1'
         else:
             vf = f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
-        vf += ',ass=captions.ass'
+        vf += f',fps={fps},ass=captions.ass'
         subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-filter_threads','1','-threads',str(threads),'-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:v:0','-map','0:a:0?','-vf',vf,'-c:v','libx264','-threads',str(threads),'-preset','veryfast','-crf','22','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(output.resolve())],cwd=d,check=True)
 
 
 def main():
     p = argparse.ArgumentParser(description='Gera clipes verticais legendados de um video local.')
     p.add_argument('video', nargs='?', type=Path)
+    p.add_argument('--fps', type=int, choices=[30,60], default=30)
     p.add_argument('--clips', type=int, default=2)
     p.add_argument('--resolution', type=int, choices=[720,1080], default=720)
     p.add_argument('--cpu-threads', type=int, choices=range(1,13), default=3)
@@ -146,7 +148,7 @@ def main():
     for i, clip in enumerate(clips,1):
         name = f'clip_{i:02}.mp4'
         print(f'Renderizando {i}/{len(clips)}: {clip["start"]:.1f}s - {clip["end"]:.1f}s')
-        render(video,run_dir/name,segments,clip,args.framing,args.resolution,min(args.cpu_threads,2))
+        render(video,run_dir/name,segments,clip,args.framing,args.resolution,min(args.cpu_threads,2),args.fps)
         clip['language'] = detected
         clip['duration'] = round(clip['end']-clip['start'],3)
         clip['status'] = 'needs_review'

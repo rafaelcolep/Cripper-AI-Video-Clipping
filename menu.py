@@ -93,56 +93,74 @@ def discover(urls):
     return [x for x in items if x.get('source') in urls and isinstance(x.get('url'), str) and valid_url(x['url'])]
 
 
-def run_item(item, process):
-    print('\nSelecionado:', item.get('title', item['url']))
-    print('Somente prossiga se o download e o uso pretendido forem autorizados.')
-    if input('Confirmar? [s/N]: ').strip().lower() != 's':
-        return
-    args = ['--source', item['url'], '--per-channel', '1', '--max-videos', '1', '--max-minutes', '10', '--quality', '480', '--download']
-    if process:
-        args += ['--process', '--clips', '1', '--cpu-threads', '2', '--beam-size', '1', '--model', 'base', '--resolution', '720', '--seconds', '25', '--minimum', '10']
-    status = hunter(args)
-    print('Operacao encerrada.' if not status else 'Operacao terminou com falhas; veja o terminal.')
-    print('Confira as mensagens: videos acima do limite ou ja processados podem ter sido ignorados.')
+PROFILES = {
+    '1': ('Economico',720,720,2,'tiny',30),
+    '2': ('Equilibrado',1080,1080,4,'base',30),
+    '3': ('Alta qualidade',1080,1080,6,'small',60),
+}
+profile = '2'
 
 
-def creator(data, record):
+def settings():
+    global profile
+    for k, v in PROFILES.items():
+        print(k+'. '+v[0]+f' | {v[1]}p | {v[3]} threads | {v[4]} | {v[5]} fps')
+    choice = input('Perfil [Enter mantem atual]: ').strip()
+    if choice in PROFILES: profile = choice
+
+
+def run_item(item):
+    print('Selecionado:', item.get('title',item['url']))
+    print('1. Analisar audio e baixar somente cortes (podcasts/VODs)')
+    print('2. Baixar video completo e gerar cortes (gameplay/clipes curtos)')
+    print('3. Apenas baixar video completo\n0. Cancelar')
+    action = number('Acao: ',3)
+    if action not in (1,2,3): return
+    if input('Confirma que o download e o uso pretendido sao autorizados? [s/N]: ').strip().lower()!='s': return
+    name, quality, resolution, threads, model, fps = PROFILES[profile]
+    count, seconds = 2, 35
+    if action != 3:
+        value = input('Quantidade de cortes (1-10, Enter=2): ').strip()
+        if value:
+            if not value.isdigit() or not 1<=int(value)<=10: print('Quantidade invalida.'); return
+            count=int(value)
+        value = input('Duracao alvo: 1=25s, 2=35s, 3=65s [Enter=2]: ').strip()
+        if value not in ('','1','2','3'): print('Opcao invalida.'); return
+        seconds={'1':25,'2':35,'3':65,'':35}[value]
+    args = [sys.executable,str(ROOT/'longmode.py'),item['url'],'--mode',{1:'audio',2:'full',3:'download'}[action], '--quality',str(quality),'--resolution',str(resolution),'--threads',str(threads),'--model',model,'--fps',str(fps),'--clips',str(count),'--seconds',str(seconds)]
+    status=subprocess.run(args,cwd=ROOT).returncode
+    print('Operacao encerrada. Confira a pasta output e mensagens.' if not status else 'Falha. Veja mensagens acima.')
+
+
+def creator(data,record):
     while True:
-        print('\n' + record['name'] + ' | INATIVO')
-        for url in record['urls']:
-            print(' -', url)
-        print('1. Consultar videos e escolher um\n2. Editar cadastro\n0. Voltar')
-        choice = number('Opcao: ', 2)
-        if choice == 0:
-            return
-        if choice == 2:
-            edit(data, record)
-        if choice != 1:
+        print('\n'+record['name']+' | INATIVO | '+PROFILES[profile][0])
+        for url in record['urls']: print(' -',url)
+        print('1. Consultar uma fonte cadastrada (videos/clipes/VODs)\n2. Processar link especifico\n3. Editar cadastro\n4. Configurar qualidade\n0. Voltar')
+        choice=number('Opcao: ',4)
+        if choice==0: return
+        if choice==3: edit(data,record); continue
+        if choice==4: settings(); continue
+        if choice==2:
+            url=input('URL de um video/clipe gravado: ').strip()
+            if valid_url(url): run_item({'url':url})
+            else: print('URL invalida.')
             continue
-        if not record['urls']:
-            print('Cadastre pelo menos uma URL na opcao 2.')
-            continue
-        items = discover(record['urls'])
-        if not items:
-            print('Nenhum video encontrado.')
-            continue
+        if choice!=1: continue
+        if not record['urls']: print('Cadastre URLs na opcao 3.'); continue
+        for i,url in enumerate(record['urls'],1): print(f'{i}. {url}')
+        n=number('Fonte (0=voltar): ',len(record['urls']))
+        if not n: continue
+        items=discover([record['urls'][n-1]])
+        if not items: print('Nenhum video encontrado.'); continue
         while True:
             print('\nVIDEOS ENCONTRADOS (nenhum download iniciado)')
-            for i, item in enumerate(items, 1):
-                d = item.get('duration')
-                duration = f'{int(d)//60}m {int(d)%60}s' if isinstance(d, (int,float)) and d >= 0 else 'duracao desconhecida'
-                title = str(item.get('title', item['url'])).replace('\n',' ').replace('\r',' ')
-                print(f'{i}. {title} | {duration}')
-            print('0. Voltar')
-            n = number('Video: ', len(items))
-            if n is None:
-                continue
-            if not n:
-                break
-            print('1. Apenas baixar\n2. Baixar e gerar 1 clipe\n0. Cancelar')
-            action = number('Acao: ', 2)
-            if action in (1, 2):
-                run_item(items[n-1], action == 2)
+            for i,item in enumerate(items,1):
+                d=item.get('duration'); duration=f'{int(d)//60}m {int(d)%60}s' if isinstance(d,(int,float)) and d>=0 else 'duracao desconhecida'
+                print(f'{i}. {item.get("title",item["url"])} | {duration}')
+            n=number('Video (0=voltar): ',len(items))
+            if n==0: break
+            if n is not None: run_item(items[n-1])
 
 
 def main():
