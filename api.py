@@ -48,6 +48,7 @@ class ClipRequest(BaseModel):
     encoder: Literal['auto', 'cpu'] = 'auto'
     selection: Literal['quick', 'smart'] = 'quick'
     category: Literal['auto','humor','stories','opinions','curiosity','education','emotion'] = 'auto'
+    min_score: Literal[0, 50, 65, 80] = 65
     authorized: bool = False
 
 
@@ -70,7 +71,7 @@ def command(data):
             '--threads', str(threads), '--model', model, '--fps', '30',
             '--clips', str(data.clips), '--seconds', str(data.seconds),
             '--framing', data.framing, '--captions', data.captions, '--encoder', data.encoder,
-            '--selection', data.selection, '--category', data.category]
+            '--selection', data.selection, '--category', data.category, '--min-score', str(data.min_score)]
 
 
 def run_job(job_id, data):

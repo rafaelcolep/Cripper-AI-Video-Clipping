@@ -103,6 +103,7 @@ def main():
     p.add_argument('--rank-model',default=None)
     p.add_argument('--selection', choices=['quick','smart'], default='quick')
     p.add_argument('--category', choices=['auto','humor','stories','opinions','curiosity','education','emotion'], default='auto')
+    p.add_argument('--min-score', type=int, choices=[0, 50, 65, 80], default=65)
     a=p.parse_args()
     if a.selection == "smart" and a.mode != "audio":
         p.error("Seleção inteligente v0.8 disponível no modo audio.")
@@ -157,7 +158,7 @@ def main():
         if a.selection == 'smart':
             from semantic import select
             shortlist = candidates(segments, 24, a.seconds, max(minimum, int(a.seconds*.7)))
-            clips = select(shortlist, a.clips, a.category, dest/'semantic_cache')
+            clips = select(shortlist, a.clips, a.category, dest/'semantic_cache', min_score=a.min_score)
         else:
             clips=candidates(segments,a.clips,a.seconds,minimum,a.rank_model)
         if not clips:

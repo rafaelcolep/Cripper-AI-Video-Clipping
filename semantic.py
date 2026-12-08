@@ -49,7 +49,9 @@ def validated(raw, expected):
     return result
 
 
-def select(options, count, category, cache_dir, model=MODEL):
+def select(options, count, category, cache_dir, model=MODEL, min_score=MIN_SCORE):
+    if type(min_score) is not int or min_score not in (0, 50, 65, 80):
+        raise ValueError('Nota mínima inválida.')
     if category not in CATEGORIES:
         raise ValueError('Categoria inválida.')
     # Preserve complete candidate text; reject oversized windows rather than silently truncating.
@@ -106,6 +108,6 @@ def select(options, count, category, cache_dir, model=MODEL):
     ranked.sort(key=lambda c: (c['ai_score'], c['score']), reverse=True)
     for c in ranked:
         print(f'IA: {c["ai_score"]}/100 | {c["start"]:.1f}s | {c["ai_title"]} | {c["ai_reason"]}', flush=True)
-    accepted = [c for c in ranked if c['ai_score'] >= MIN_SCORE][:count]
-    print(f'IA: {len(accepted)} de {count} cortes solicitados aprovados (mínimo {MIN_SCORE}/100).', flush=True)
+    accepted = [c for c in ranked if c['ai_score'] >= min_score][:count]
+    print(f'IA: {len(accepted)} de {count} cortes solicitados aprovados (mínimo {min_score}/100).', flush=True)
     return accepted
