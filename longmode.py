@@ -35,7 +35,7 @@ def save_json(path, value):
 
 
 def transcribe_chunks(audio, work, args, checkpoint, signature):
-    from faster_whisper import WhisperModel
+    from speech_engine import Transcriber
     print('Verificando arquivo de audio...', flush=True)
     duration, streams = probe(audio)
     if not math.isfinite(duration) or duration<=0 or 'audio' not in streams or 'video' in streams:
@@ -46,8 +46,10 @@ def transcribe_chunks(audio, work, args, checkpoint, signature):
     segments = partial.get('segments', [])
     detected = partial.get('language')
     first = partial.get('next_offset', 0)
-    print(f'Carregando Whisper {args.model} (CPU INT8, {args.threads} threads)...', flush=True)
-    model = WhisperModel(args.model, device='cpu', compute_type='int8', cpu_threads=args.threads,num_workers=1)
+    engine = Transcriber(
+        args.model, args.transcription_device,
+        args.threads, args.beam_size
+    )
     print('Whisper carregado. Iniciando transcricao.', flush=True)
     if first:
         print(f'Retomando de {first/60:.1f} min.', flush=True)
@@ -58,19 +60,33 @@ def transcribe_chunks(audio, work, args, checkpoint, signature):
         wav=work/'chunk.wav'
         subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-threads','2','-ss',str(offset),'-i',str(audio),'-t','600','-vn','-ac','1','-ar','16000','-c:a','pcm_s16le',str(wav)],check=True)
         print('Audio preparado. Reconhecendo falas...',flush=True)
-        result, info=model.transcribe(str(wav),language=detected,word_timestamps=True,vad_filter=True,beam_size=1)
-        for s in result:
-            segments.append({'start':s.start+offset,'end':s.end+offset,'text':s.text.strip(),'words':[{'start':w.start+offset,'end':w.end+offset,'word':w.word} for w in (s.words or []) if w.start is not None and w.end is not None]})
-            now=time.monotonic()
-            if now-last>=10:
-                pos=min(duration, offset+s.end)
-                print(f'Progresso aproximado: {100*pos/duration:.1f}% | {pos/60:.1f}/{duration/60:.1f} min | tempo desta sessao: {(now-started)/60:.1f} min',flush=True)
-                last=now
+        def report(segment):
+            nonlocal last
+            now = time.monotonic()
+            if now-last >= 10:
+                pos = min(duration, offset+segment.end)
+                print(f'Progresso aproximado: {100*pos/duration:.1f}% | {pos/60:.1f}/{duration/60:.1f} min | tempo desta sessao: {(now-started)/60:.1f} min', flush=True)
+                last = now
+
+        block, info = engine.read_block(wav, detected, report)
+        for segment in block:
+            segments.append({
+                'start': segment.start+offset,
+                'end': segment.end+offset,
+                'text': segment.text.strip(),
+                'words': [
+                    {'start': w.start+offset, 'end': w.end+offset, 'word': w.word}
+                    for w in (segment.words or [])
+                    if w.start is not None and w.end is not None
+                ]
+            })
+
         if detected is None and segments:
-            detected=info.language
+            detected = info.language
         save_json(checkpoint, {'signature':signature,'audio_duration':duration,'next_offset':offset+600,'segments':segments,'language':detected})
         print(f'Bloco salvo: {100*min(duration,offset+600)/duration:.1f}%',flush=True)
         wav.unlink()
+    engine.close()
     return segments, detected
 
 
@@ -94,6 +110,8 @@ def main():
     p.add_argument('--resolution',type=int,choices=[720,1080],default=1080)
     p.add_argument('--threads',type=int,choices=[2,4,6],default=4)
     p.add_argument('--model',choices=['tiny','base','small'],default='base')
+    p.add_argument('--beam-size',type=int,choices=[1,5],default=1)
+    p.add_argument('--transcription-device',choices=['auto','cpu','cuda'],default='cpu')
     p.add_argument('--clips',type=int,choices=range(1,11),default=2)
     p.add_argument('--seconds',type=int,choices=[25,35,65],default=35)
     p.add_argument('--fps',type=int,choices=[30,60],default=30)
@@ -105,6 +123,8 @@ def main():
     p.add_argument('--category', choices=['auto','humor','stories','opinions','curiosity','education','emotion'], default='auto')
     p.add_argument('--min-score', type=int, choices=[0, 50, 65, 80], default=65)
     a=p.parse_args()
+    if a.mode != 'audio' and (a.transcription_device != 'cpu' or a.beam_size != 1):
+        p.error('Novas opcoes de transcricao disponiveis no modo audio.')
     if a.selection == "smart" and a.mode != "audio":
         p.error("Seleção inteligente v0.8 disponível no modo audio.")
     info=json.loads(ytdlp('--no-playlist','--dump-single-json','--skip-download','--',a.url,capture=True).stdout)
@@ -126,8 +146,16 @@ def main():
         return
     dest.mkdir(parents=True,exist_ok=True)
     save_json(dest/'source.json', {'title':info.get('title') or a.url,'url':a.url,'id':info.get('id'),'extractor':info.get('extractor_key')})
-    cache=dest/f'transcript_audio_{a.model}.json'
+    from speech_engine import cache_tag
+    tag = cache_tag(a.model, a.beam_size, a.transcription_device)
+    cache = dest/f'transcript_audio_{tag}.json'
     signature={'url':a.url,'id':info.get('id'),'duration':duration,'model':a.model,'version':1}
+    if tag != a.model:
+        signature.update(
+            beam_size=a.beam_size,
+            device=a.transcription_device,
+            version=2
+        )
     with tempfile.TemporaryDirectory(prefix='cripper_') as temp:
         work=Path(temp)
         cached=json.loads(cache.read_text(encoding='utf-8')) if cache.exists() else {}
@@ -137,7 +165,7 @@ def main():
         else:
             audio_cache=dest/'audio_cache'
             audio_cache.mkdir(exist_ok=True)
-            checkpoint=dest/f'partial_{a.model}.json'
+            checkpoint=dest/f'partial_{tag}.json'
             try:
                 audio=downloaded(audio_cache,'audio')
                 actual, streams=probe(audio)

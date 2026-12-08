@@ -24,6 +24,23 @@ class APITest(unittest.TestCase):
             cmd = api.command(data)
             self.assertEqual(cmd[cmd.index('--framing')+1], mode)
         self.assertEqual(self.client.post('/api/jobs', json={**self.payload,'framing':'invalid'}).status_code,422)
+    def test_transcription_options(self):
+        data = api.ClipRequest(
+            **self.payload,
+            transcription_device='cuda',
+            transcription_quality='quality'
+        )
+        cmd = api.command(data)
+        self.assertEqual(cmd[cmd.index('--model')+1], 'small')
+        self.assertEqual(cmd[cmd.index('--beam-size')+1], '5')
+        self.assertEqual(cmd[cmd.index('--transcription-device')+1], 'cuda')
+
+        for field in ('transcription_device', 'transcription_quality'):
+            response = self.client.post(
+                '/api/jobs', json={**self.payload, field: 'invalid'}
+            )
+            self.assertEqual(response.status_code, 422)
+
     def test_origin(self):
         self.assertEqual(self.client.get('/api/health',headers={'Origin':'https://example.com'}).status_code,403)
     def test_job(self):

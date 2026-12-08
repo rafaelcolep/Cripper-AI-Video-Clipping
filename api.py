@@ -43,6 +43,8 @@ class ClipRequest(BaseModel):
     clips: int = Field(default=1, ge=1, le=10)
     seconds: Literal[25, 35, 65] = 35
     profile: Literal['eco', 'balanced'] = 'balanced'
+    transcription_device: Literal['auto', 'cpu', 'cuda'] = 'cpu'
+    transcription_quality: Literal['profile', 'fast', 'balanced', 'quality'] = 'profile'
     framing: Literal['crop', 'fit', 'track', 'left', 'right', 'split'] = 'crop'
     captions: Literal['viral', 'clean'] = 'viral'
     encoder: Literal['auto', 'cpu'] = 'auto'
@@ -66,9 +68,17 @@ def validate_url(url):
 
 def command(data):
     quality, threads, model = PROFILES[data.profile]
+    model, beam = {
+        'profile': (model, 1),
+        'fast': ('base', 1),
+        'balanced': ('small', 1),
+        'quality': ('small', 5)
+    }[data.transcription_quality]
     return [sys.executable, '-X', 'faulthandler', '-u', str(ROOT / 'longmode.py'), data.url,
             '--mode', 'audio', '--quality', str(quality), '--resolution', str(quality),
             '--threads', str(threads), '--model', model, '--fps', '30',
+            '--beam-size', str(beam),
+            '--transcription-device', data.transcription_device,
             '--clips', str(data.clips), '--seconds', str(data.seconds),
             '--framing', data.framing, '--captions', data.captions, '--encoder', data.encoder,
             '--selection', data.selection, '--category', data.category, '--min-score', str(data.min_score)]
