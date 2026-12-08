@@ -36,6 +36,16 @@ class LibraryTest(unittest.TestCase):
     def test_legacy_signature(self):
         p=self.make('hunter_c_1080','20261207_190000_000003',{});(p.parent.parent/'transcript_audio_base.json').write_text(json.dumps({'signature':{'url':'https://youtu.be/UrZHvpT37jo'}}));self.assertEqual({r['source_id'] for r in listing(self.root)},{'youtube:UrZHvpT37jo'})
     def test_symlink_file(self):
-        target=self.base/'secret.mp4';target.write_bytes(b'secret');p=self.a.parent/'clip_02.mp4';p.symlink_to(target);self.assertEqual(self.client.post('/api/clips/delete',json={'paths':[self.rel(p)]}).status_code,404);self.assertTrue(target.exists())
+        target = self.base / 'secret.mp4'
+        target.write_bytes(b'secret')
+        p = self.a.parent / 'clip_02.mp4'
+        try:
+            p.symlink_to(target)
+        except OSError as e:
+            if getattr(e, 'winerror', None) == 1314:
+                self.skipTest('Windows sem permissao para criar symlinks')
+            raise
+        self.assertEqual(self.client.post('/api/clips/delete', json={'paths': [self.rel(p)]}).status_code, 404)
+        self.assertTrue(target.exists())
 
 if __name__=='__main__': unittest.main()
