@@ -97,7 +97,7 @@ def main():
     p.add_argument('--clips',type=int,choices=range(1,11),default=2)
     p.add_argument('--seconds',type=int,choices=[25,35,65],default=35)
     p.add_argument('--fps',type=int,choices=[30,60],default=30)
-    p.add_argument('--framing',choices=['fit','crop','track'],default='crop')
+    p.add_argument('--framing',choices=['fit','crop','track','left','right','split'],default='crop')
     p.add_argument('--captions',choices=['clean','viral'],default='viral')
     p.add_argument('--encoder',choices=['cpu','auto','gpu'],default='auto')
     p.add_argument('--rank-model',default=None)

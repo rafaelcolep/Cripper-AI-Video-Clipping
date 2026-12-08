@@ -1,12 +1,30 @@
 import unittest
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from cripper import write_subtitles, candidates
+from cripper import write_subtitles, candidates, render
 from storage import clips
 from smartedit import rank_local
 
 class Tests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg ausente')
+    def test_manual_framing(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            source = folder / 'source.mp4'
+            subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','color=red:s=640x360:r=30:d=0.3','-vf','drawbox=x=320:y=0:w=320:h=360:color=blue:t=fill','-c:v','libx264','-threads','1',str(source)],check=True)
+            for mode, samples in [('left',[(640,0)]),('right',[(640,2)]),('split',[(320,0),(960,2)])]:
+                with self.subTest(mode=mode):
+                    output = folder / (mode+'.mp4')
+                    render(source,output,[],{'start':0,'end':.3},mode,720,1,30,'clean','cpu')
+                    size = subprocess.check_output(['ffprobe','-v','error','-select_streams','v:0','-show_entries','stream=width,height','-of','csv=p=0',str(output)],text=True).strip()
+                    self.assertEqual(size,'720,1280')
+                    for y, channel in samples:
+                        pixel = subprocess.check_output(['ffmpeg','-v','error','-i',str(output),'-vf',f'crop=2:2:360:{y}','-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','-threads','1','pipe:1'])
+                        self.assertGreater(pixel[channel],180)
+                        self.assertLess(pixel[2-channel],70)
     def test_highlight(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/'test.ass'

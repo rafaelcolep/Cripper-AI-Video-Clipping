@@ -43,7 +43,7 @@ class ClipRequest(BaseModel):
     clips: int = Field(default=1, ge=1, le=10)
     seconds: Literal[25, 35, 65] = 35
     profile: Literal['eco', 'balanced'] = 'balanced'
-    framing: Literal['crop', 'fit', 'track'] = 'crop'
+    framing: Literal['crop', 'fit', 'track', 'left', 'right', 'split'] = 'crop'
     captions: Literal['viral', 'clean'] = 'viral'
     encoder: Literal['auto', 'cpu'] = 'auto'
     selection: Literal['quick', 'smart'] = 'quick'
@@ -220,6 +220,15 @@ def source_title(data: SourceTitle):
         titles[data.source_id] = title
         atomic_json(path,titles)
         return {'title': title}
+
+
+@app.get('/api/sources')
+def list_sources():
+    from projects import processed_sources
+    with lock:
+        if active is not None:
+            raise HTTPException(409, 'Aguarde o processamento terminar.')
+        return processed_sources(ROOT / 'output', validate_url)
 
 
 @app.get('/api/projects')

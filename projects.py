@@ -2,7 +2,7 @@
 import re
 import shutil
 import stat
-from library import read_json, text
+from library import read_json, text, source_key, cached_url
 from storage import RUN
 
 
@@ -76,6 +76,51 @@ def inventory(root):
         clips = sum(1 for f in p.glob('*/clip_*.mp4')
                     if RUN.fullmatch(f.parent.name) and re.fullmatch(r'clip_\d+\.mp4', f.name) and f.is_file())
         rows.append(dict(id=name, title=title or name, size_bytes=total, file_count=count, clip_count=clips))
+    return sorted(rows, key=lambda r: (r['title'].lower(), r['id']))
+
+
+def processed_sources(root, validate):
+    rows = []
+    candidates = folders(root)
+    if not candidates:
+        return rows
+    path = root / 'source_titles.json'
+    titles = read_json(path, {}) if not path.exists() or not linked(path) else {}
+    titles = titles if isinstance(titles, dict) else {}
+    for name, folder in candidates.items():
+        try:
+            measure(folder)
+        except (OSError, ValueError):
+            continue
+        src = read_json(folder / 'source.json', {})
+        src = src if isinstance(src, dict) else {}
+        url, title = text(src.get('url')), text(src.get('title'))
+        for cache in sorted(folder.glob('transcript_audio_*.json')):
+            if validate(url):
+                break
+            try:
+                st = cache.stat()
+                url = cached_url(cache, st.st_mtime_ns, st.st_size)
+            except OSError:
+                continue
+        for run in sorted(folder.iterdir()):
+            if not run.is_dir() or not RUN.fullmatch(run.name):
+                continue
+            doc = read_json(run / 'clips.json', [])
+            if not isinstance(doc, list):
+                continue
+            for meta in doc:
+                if not isinstance(meta, dict):
+                    continue
+                if not validate(url):
+                    url = text(meta.get('source_url'))
+                title = title or text(meta.get('source_title'))
+        if not validate(url):
+            continue
+        match = re.fullmatch(r'hunter_[a-f0-9]{20}_(720|1080)', name)
+        profile = {'720':'eco', '1080':'balanced'}[match.group(1)] if match else None
+        title = text(titles.get(source_key(url, url))) or title or url
+        rows.append(dict(id=name, url=url, title=title, profile=profile))
     return sorted(rows, key=lambda r: (r['title'].lower(), r['id']))
 
 

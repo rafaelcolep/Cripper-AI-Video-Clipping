@@ -18,6 +18,12 @@ class APITest(unittest.TestCase):
         self.assertEqual(self.client.post('/api/jobs', json={**self.payload,'url':'https://localhost/test'}).status_code,400)
     def test_invalid_min_score(self):
         self.assertEqual(self.client.post('/api/jobs', json={**self.payload,'min_score':101}).status_code,422)
+    def test_framing_modes(self):
+        for mode in ('crop','fit','track','left','right','split'):
+            data = api.ClipRequest(**self.payload, framing=mode)
+            cmd = api.command(data)
+            self.assertEqual(cmd[cmd.index('--framing')+1], mode)
+        self.assertEqual(self.client.post('/api/jobs', json={**self.payload,'framing':'invalid'}).status_code,422)
     def test_origin(self):
         self.assertEqual(self.client.get('/api/health',headers={'Origin':'https://example.com'}).status_code,403)
     def test_job(self):

@@ -115,7 +115,14 @@ def render(video, output, segments, clip, framing, resolution=720, threads=2, fp
     with tempfile.TemporaryDirectory() as d:
         folder=Path(d)
         write_subtitles(folder/'captions.ass',segments,start,end,captions)
-        if framing in ('crop','track'):
+        if framing == 'split':
+            half = height // 2
+            panel = f'scale={width}:{half}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{half},setsar=1'
+            vf = (f'[0:v:0]split=2[a][b];'
+                  f'[a]crop=trunc(iw/4)*2:ih:0:0,{panel}[top];'
+                  f'[b]crop=trunc(iw/4)*2:ih:iw-ow:0,{panel}[bottom];'
+                  f'[top][bottom]vstack=inputs=2')
+        elif framing in ('crop','track','left','right'):
             vf=f'scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2'
             track=False
             if framing=='track':
@@ -123,13 +130,21 @@ def render(video, output, segments, clip, framing, resolution=720, threads=2, fp
                 except (ImportError,RuntimeError,ValueError,OSError,subprocess.SubprocessError) as exc:
                     print('Rastreamento indisponivel; recorte central:',exc,flush=True)
                 if not track: print('Sem rastreamento neste trecho; recorte central.',flush=True)
-            vf+=f',sendcmd=f=track.txt,crop@follow={width}:{height}' if track else f',crop={width}:{height}'
+            if framing in ('left','right'):
+                center = .25 if framing == 'left' else .75
+                vf += f",crop={width}:{height}:x='max(0,min(iw-ow,iw*{center}-ow/2))':y=(ih-oh)/2"
+            else:
+                vf+=f',sendcmd=f=track.txt,crop@follow={width}:{height}' if track else f',crop={width}:{height}'
             vf+=',setsar=1'
         else:
             vf=f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
         vf+=f',fps={fps},ass=captions.ass'
         enc=encoder_args(encoder,threads)
-        cmd=['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-filter_threads','1','-threads',str(threads),'-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:v:0','-map','0:a:0?','-vf',vf]
+        cmd=['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-y','-filter_threads','1','-threads',str(threads),'-ss',str(start),'-i',str(video.resolve()),'-t',str(end-start),'-map','0:a:0?']
+        if framing == 'split':
+            cmd += ['-filter_complex_threads','1','-filter_complex',vf+'[vout]','-map','[vout]']
+        else:
+            cmd += ['-map','0:v:0','-vf',vf]
         tail=['-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart',str(output.resolve())]
         try: subprocess.run(cmd+enc+tail,cwd=d,check=True)
         except subprocess.CalledProcessError:
@@ -151,7 +166,7 @@ def main():
     p.add_argument('--minimum', type=int, default=12, help='Duracao minima em segundos; use 61 para cortes longos')
     p.add_argument('--reuse-transcript', action='store_true', help='Reutiliza transcricao existente se fonte e configuracao forem identicas')
     p.add_argument('--language', default=None, help='pt, en ou omitir para detectar')
-    p.add_argument('--framing', choices=['fit','crop','track'], default='crop')
+    p.add_argument('--framing', choices=['fit','crop','track','left','right','split'], default='crop')
     p.add_argument('--captions',choices=['clean','viral'],default='viral')
     p.add_argument('--encoder',choices=['cpu','auto','gpu'],default='auto')
     p.add_argument('--rank-model',default=None)

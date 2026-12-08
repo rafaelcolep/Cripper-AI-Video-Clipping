@@ -44,6 +44,30 @@ class ProjectsTest(unittest.TestCase):
         self.assertEqual(row['size_bytes'], sum(p.stat().st_size for p in self.project.rglob('*') if p.is_file()))
         self.assertEqual(rows[self.other.name]['clip_count'], 0)
 
+    def test_processed_sources(self):
+        url = 'https://youtu.be/UrZHvpT37jo'
+        (self.project / 'source.json').write_text(json.dumps({'title':'Debate','url':url}))
+        (self.other / 'transcript_audio_tiny.json').write_text(json.dumps({'signature':{'url':url}}))
+        (self.root / 'source_titles.json').write_text(json.dumps({'youtube:UrZHvpT37jo':'Meu debate'}))
+        rows = self.client.get('/api/sources').json()
+        self.assertEqual({r['profile'] for r in rows}, {'eco','balanced'})
+        self.assertTrue(all(r['url']==url and r['title']=='Meu debate' for r in rows))
+        self.assertEqual(self.delete(self.project.name).status_code, 200)
+        self.assertEqual([r['id'] for r in self.client.get('/api/sources').json()], [self.other.name])
+
+    def test_processed_sources_legacy_and_invalid(self):
+        url = 'https://youtu.be/UrZHvpT37jo'
+        (self.run / 'clips.json').write_text(json.dumps([{'source_url':url,'source_title':'Antigo'}]))
+        (self.run / 'clip_01.mp4').unlink()
+        (self.other / 'source.json').write_text(json.dumps({'url':'https://example.org/video'}))
+        rows = self.client.get('/api/sources').json()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['url'],url)
+
+    def test_processed_sources_busy(self):
+        with patch.object(api, 'active', 'running'):
+            self.assertEqual(self.client.get('/api/sources').status_code,409)
+
     def test_delete_only_target(self):
         self.assertEqual(self.delete(self.project.name).status_code, 200)
         self.assertFalse(self.project.exists())
