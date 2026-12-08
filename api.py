@@ -219,3 +219,34 @@ def source_title(data: SourceTitle):
         titles[data.source_id] = title
         atomic_json(path,titles)
         return {'title': title}
+
+
+@app.get('/api/projects')
+def list_projects():
+    from projects import inventory
+    with lock:
+        if active is not None:
+            raise HTTPException(409, 'Aguarde o processamento terminar.')
+        return inventory(ROOT / 'output')
+
+
+class DeleteProject(BaseModel):
+    project_id: str = Field(min_length=1, max_length=255)
+    confirmed: Literal[True]
+
+
+@app.post('/api/projects/delete')
+def remove_project(data: DeleteProject):
+    from projects import delete_project
+    with lock:
+        if active is not None:
+            raise HTTPException(409, 'Aguarde a tarefa terminar para excluir projetos.')
+        try:
+            delete_project(ROOT / 'output', data.project_id)
+        except FileNotFoundError:
+            raise HTTPException(404, 'Projeto não encontrado ou alterado. Atualize a lista.')
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        except OSError:
+            raise HTTPException(409, 'Não foi possível excluir todos os arquivos. Feche os players e atualize a lista antes de tentar novamente.')
+        return {'removed': data.project_id}

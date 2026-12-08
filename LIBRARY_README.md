@@ -16,3 +16,7 @@ Excluir um clipe, clipes selecionados ou clipes exibidos no grupo exige confirma
 Metadados: source.json por fonte, clips.json por execução e source_titles.json com títulos editados. Os clipes continuam com nomes internos clip_NN.mp4 para compatibilidade, mas downloads usam o tema. SQLite não foi adicionado.
 
 Testes Python: `python -m unittest test_library test_api test_semantic -v` na instalação completa. Compilação frontend deve ser validada no Windows.
+
+## v0.10 em desenvolvimento — projetos e armazenamento
+
+Na Biblioteca, use **Gerenciar projetos** para consultar o tamanho das pastas de processamento, inclusive quando não restam clipes. Cada pasta corresponde a uma combinação de origem e configuração; um vídeo pode aparecer em mais de uma pasta. A exclusão completa remove somente a pasta selecionada em `output`, incluindo seus clipes, transcrições, metadados internos e caches. Não apaga `input`, modelos de IA nem o arquivo compartilhado de títulos personalizados. A exclusão apenas de clipes continua preservando os caches. As confirmações e a edição de títulos usam diálogos da interface. Projetos com links simbólicos ou junções não são oferecidos para exclusão.
