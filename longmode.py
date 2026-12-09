@@ -75,7 +75,7 @@ def transcribe_chunks(audio, work, args, checkpoint, signature):
                 'end': segment.end+offset,
                 'text': segment.text.strip(),
                 'words': [
-                    {'start': w.start+offset, 'end': w.end+offset, 'word': w.word}
+                    {'start': w.start+offset, 'end': w.end+offset, 'word': w.word, 'probability': getattr(w, 'probability', None)}
                     for w in (segment.words or [])
                     if w.start is not None and w.end is not None
                 ]
@@ -122,7 +122,10 @@ def main():
     p.add_argument('--selection', choices=['quick','smart'], default='quick')
     p.add_argument('--category', choices=['auto','humor','stories','opinions','curiosity','education','emotion'], default='auto')
     p.add_argument('--min-score', type=int, choices=[0, 50, 65, 80], default=65)
+    p.add_argument('--refine-captions', action='store_true')
     a=p.parse_args()
+    if a.refine_captions and a.mode != 'audio':
+        p.error('Refinamento disponivel no modo audio.')
     if a.mode != 'audio' and (a.transcription_device != 'cpu' or a.beam_size != 1):
         p.error('Novas opcoes de transcricao disponiveis no modo audio.')
     if a.selection == "smart" and a.mode != "audio":
@@ -204,8 +207,39 @@ def main():
             name=f'clip_{i:02}.mp4'
             relative=dict(c,start=0,end=end-start)
             print(f'Renderizando clipe {i}/{len(clips)}...',flush=True)
-            render(path,run/name,shifted(segments,start,end),relative,a.framing,a.resolution,min(a.threads,2),a.fps,a.captions,a.encoder)
+            original_segments = shifted(segments,start,end)
+            clip_segments = original_segments
+            refinement = {'status': 'disabled'}
+
+            if a.refine_captions:
+                from caption_refine import refine_clip
+
+                clip_segments, refinement = refine_clip(
+                    path,
+                    original_segments,
+                    end-start,
+                    language,
+                    a.transcription_device,
+                    a.threads
+                )
+            render(path,run/name,clip_segments,relative,a.framing,a.resolution,min(a.threads,2),a.fps,a.captions,a.encoder)
             finished.append(dict(c,file=name,language=language,status='needs_review',source_url=a.url,source_title=info.get('title') or a.url,category=a.category if a.selection=='smart' else None))
+            finished[-1]['editor'] = {
+                'version': 1,
+                'segments': clip_segments,
+                'original_segments': original_segments if refinement['status'] == 'refined' else None,
+                'refinement': refinement,
+                'start': start,
+                'end': end,
+                'settings': {
+                    'framing': a.framing,
+                    'quality': a.quality,
+                    'resolution': a.resolution,
+                    'captions': a.captions,
+                    'encoder': a.encoder,
+                    'fps': a.fps
+                }
+            }
             save_json(run/'clips.json', finished)
             path.unlink()
         print('Clipes em:',run,flush=True)

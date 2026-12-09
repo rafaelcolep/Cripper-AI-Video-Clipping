@@ -45,6 +45,7 @@ class ClipRequest(BaseModel):
     profile: Literal['eco', 'balanced'] = 'balanced'
     transcription_device: Literal['auto', 'cpu', 'cuda'] = 'cpu'
     transcription_quality: Literal['profile', 'fast', 'balanced', 'quality'] = 'profile'
+    refine_captions: bool = False
     framing: Literal['crop', 'fit', 'track', 'left', 'right', 'split'] = 'crop'
     captions: Literal['viral', 'clean'] = 'viral'
     encoder: Literal['auto', 'cpu'] = 'auto'
@@ -81,7 +82,7 @@ def command(data):
             '--transcription-device', data.transcription_device,
             '--clips', str(data.clips), '--seconds', str(data.seconds),
             '--framing', data.framing, '--captions', data.captions, '--encoder', data.encoder,
-            '--selection', data.selection, '--category', data.category, '--min-score', str(data.min_score)]
+            '--selection', data.selection, '--category', data.category, '--min-score', str(data.min_score)] + (['--refine-captions'] if data.refine_captions else [])
 
 
 def run_job(job_id, data):
@@ -183,6 +184,103 @@ def create_job(data: ClipRequest):
 def list_clips():
     from library import listing
     return listing(ROOT / 'output')
+
+
+@app.get('/api/clips/editor')
+def clip_editor(path: str):
+    from library import available, read_json
+
+    with lock:
+        files = available(ROOT / 'output')
+        if path not in files:
+            raise HTTPException(404, 'Clipe nao encontrado.')
+
+        video = files[path]
+        manifest = video.parent / 'clips.json'
+
+        if manifest.is_symlink():
+            raise HTTPException(409, 'Metadados invalidos.')
+
+        records = read_json(manifest, [])
+        if isinstance(records, list):
+            for record in records:
+                if isinstance(record, dict) and record.get('file') == video.name:
+                    editor = record.get('editor')
+
+                    if isinstance(editor, dict) and editor.get('version') == 1:
+                        return editor
+
+        raise HTTPException(409, 'Clipe antigo sem dados de edicao.')
+
+
+class EditorDraft(BaseModel):
+    path: str = Field(min_length=1, max_length=2048)
+    edits: dict[str, str] = Field(max_length=1000)
+
+
+@app.post('/api/clips/editor')
+def save_editor(data: EditorDraft):
+    from library import available, read_json, atomic_json
+
+    with lock:
+        if active is not None:
+            raise HTTPException(409, 'Aguarde o processamento terminar.')
+
+        files = available(ROOT / 'output')
+
+        if data.path not in files:
+            raise HTTPException(404, 'Clipe nao encontrado.')
+
+        video = files[data.path]
+        manifest = video.parent / 'clips.json'
+
+        if manifest.is_symlink():
+            raise HTTPException(409, 'Metadados invalidos.')
+
+        records = read_json(manifest, [])
+
+        if not isinstance(records, list):
+            raise HTTPException(409, 'Metadados invalidos.')
+
+        for record in records:
+            if not isinstance(record, dict) or record.get('file') != video.name:
+                continue
+
+            editor = record.get('editor')
+
+            if not isinstance(editor, dict) or editor.get('version') != 1:
+                break
+
+            allowed = set()
+
+            for i, segment in enumerate(editor.get('segments', [])):
+                for j, word in enumerate(segment.get('words', [])):
+                    if isinstance(word.get('word'), str) and word['word'].strip():
+                        if word.get('start') is not None and word.get('end') is not None:
+                            allowed.add(f'{i}:{j}')
+
+            edits = {}
+
+            for key, value in data.edits.items():
+                value = value.strip()
+
+                if key not in allowed:
+                    raise HTTPException(400, 'Palavra invalida.')
+
+                if not value or len(value) > 80:
+                    raise HTTPException(400, 'Texto invalido.')
+
+                if any(c.isspace() or ord(c) < 32 or c in '{}\\\\' for c in value):
+                    raise HTTPException(400, 'Edite uma palavra por vez.')
+
+                edits[key] = value
+
+            editor['draft'] = edits
+            atomic_json(manifest, records)
+
+            return {'saved': True, 'count': len(edits)}
+
+        raise HTTPException(409, 'Clipe antigo sem dados de edicao.')
 
 
 class DeleteClips(BaseModel):

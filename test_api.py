@@ -41,6 +41,102 @@ class APITest(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 422)
 
+    def test_editor_metadata(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as d:
+            video = Path(d) / 'clip_01.mp4'
+            video.touch()
+
+            editor = {
+                'version': 1,
+                'segments': [],
+                'start': 10,
+                'end': 45,
+                'settings': {'captions': 'viral'}
+            }
+
+            manifest = video.parent / 'clips.json'
+            manifest.write_text(json.dumps([
+                {'file': video.name, 'editor': editor}
+            ]), encoding='utf-8')
+
+            with patch('library.available', return_value={'clip_01.mp4': video}):
+                response = self.client.get(
+                    '/api/clips/editor',
+                    params={'path': 'clip_01.mp4'}
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), editor)
+
+                missing = self.client.get(
+                    '/api/clips/editor',
+                    params={'path': '../unknown.mp4'}
+                )
+                self.assertEqual(missing.status_code, 404)
+
+                manifest.write_text('[]', encoding='utf-8')
+
+                old = self.client.get(
+                    '/api/clips/editor',
+                    params={'path': 'clip_01.mp4'}
+                )
+                self.assertEqual(old.status_code, 409)
+
+    def test_editor_draft(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as d:
+            video = Path(d) / 'clip_01.mp4'
+            video.touch()
+            manifest = video.parent / 'clips.json'
+
+            records = [{
+                'file': video.name,
+                'editor': {
+                    'version': 1,
+                    'segments': [{
+                        'words': [{
+                            'word': 'nere',
+                            'start': 1,
+                            'end': 2
+                        }]
+                    }]
+                }
+            }]
+
+            manifest.write_text(json.dumps(records), encoding='utf-8')
+
+            with patch('library.available', return_value={video.name: video}):
+                response = self.client.post('/api/clips/editor', json={
+                    'path': video.name,
+                    'edits': {'0:0': 'nele'}
+                })
+                self.assertEqual(response.status_code, 200)
+
+                response = self.client.get('/api/clips/editor', params={
+                    'path': video.name
+                })
+                editor = response.json()
+                self.assertEqual(editor['draft'], {'0:0': 'nele'})
+                self.assertEqual(editor['segments'][0]['words'][0], {
+                    'word': 'nere', 'start': 1, 'end': 2
+                })
+
+                response = self.client.post('/api/clips/editor', json={
+                    'path': video.name,
+                    'edits': {'99:99': 'teste'}
+                })
+                self.assertEqual(response.status_code, 400)
+
+    def test_refinement_option(self):
+        enabled = api.command(api.ClipRequest(
+            **self.payload, refine_captions=True
+        ))
+        disabled = api.command(api.ClipRequest(**self.payload))
+        self.assertIn('--refine-captions', enabled)
+        self.assertNotIn('--refine-captions', disabled)
+
     def test_origin(self):
         self.assertEqual(self.client.get('/api/health',headers={'Origin':'https://example.com'}).status_code,403)
     def test_job(self):
